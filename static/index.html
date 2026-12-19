@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#f5f5ef">
+    <meta name="description" content="A little home for everything about the house.">
+    <title>Our house · Home</title>
+    <link rel="icon" type="image/svg+xml" href="/static/house-icon.svg">
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/accessibility.css">
+    <link rel="stylesheet" href="/static/guest.css">
+    <link rel="stylesheet" href="/static/tasks.css">
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-heading">Skip to content</a>
+    <div id="app"><p class="loading">Getting the house ready…</p></div>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <dialog id="login-dialog" aria-labelledby="login-title">
+      <form id="login-form">
+        <button type="button" class="dialog-close icon-button" data-action="close-login" aria-label="Close sign-in">×</button>
+        <div class="login-mark">⌂</div>
+        <p class="eyebrow">A SPACE JUST FOR YOU</p>
+        <h2 id="login-title">Welcome home.</h2>
+        <p class="muted">Sign in to look after your house.</p>
+        <label for="password">Owner password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="512" autofocus aria-describedby="login-help login-error">
+        <p id="login-help" class="small muted"></p>
+        <p id="login-error" role="alert"></p>
+        <button class="primary" type="submit">Unlock owner view <span>↗</span></button>
+      </form>
+    </dialog>
+  </body>
+</html>

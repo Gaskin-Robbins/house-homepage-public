@@ -1,0 +1,23 @@
+{
+  "name": "Our house",
+  "tagline": "A work in progress. A place to call home.",
+  "timezone": "America/Los_Angeles",
+  "demo_content": true,
+  "pickup": {"weekday": 2, "time": "7:00 AM", "bins": "Trash + recycling", "instructions": "Roll both bins to the curb the evening before. Leave a little space between them, and bring them back after collection."},
+  "welcome": "We're glad you're here. A few little things to help you settle in and feel at home.",
+  "wifi": {"network": "", "instructions": "Ask your host for the guest network name and password. Keep connection details private."},
+  "address": "",
+  "house_rules": [
+    {"title": "Check with your host", "text": "Please confirm parking, quiet hours, pets, and smoking arrangements with your host before your stay."},
+    {"title": "Before you head out", "text": "Close the windows, switch off the lights, and check that exterior doors are locked. Thanks for looking after our home."}
+  ],
+  "maintenance": [
+    {"title": "Areas under maintenance", "text": "Please leave any taped-off areas undisturbed and ask your host before entering."},
+    {"title": "If something needs a little attention", "text": "A dripping tap, a loose handle, or something not working? Let your host know. Please don't attempt electrical or plumbing repairs yourself."}
+  ],
+  "contacts": [
+    {"name": "House host", "role": "Your host", "detail": "Ask your host for their preferred contact number.", "phone": ""},
+    {"name": "House maintenance", "role": "Repairs & non-urgent issues", "detail": "Contact your host to arrange a repair.", "phone": ""},
+    {"name": "Emergency services", "role": "Immediate danger", "detail": "Use your local emergency number. Confirm the house address with your host.", "phone": ""}
+  ]
+}

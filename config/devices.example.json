@@ -1,0 +1,8 @@
+[
+  {"id": "living-lamp", "name": "Reading lamp", "room": "Living room", "kind": "light"},
+  {"id": "climate", "name": "Downstairs AC", "room": "Living room", "kind": "climate"},
+  {"id": "kitchen-lights", "name": "Pendant lights", "room": "Kitchen", "kind": "light"},
+  {"id": "porch-light", "name": "Porch light", "room": "Outside", "kind": "light"},
+  {"id": "bedroom-lamp", "name": "Bedside lamp", "room": "Bedroom", "kind": "light"},
+  {"id": "office-fan", "name": "Ceiling fan", "room": "Office", "kind": "fan"}
+]

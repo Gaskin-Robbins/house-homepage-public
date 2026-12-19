@@ -1,0 +1,106 @@
+/* Keep the quiet sage palette, with AA text contrast on every surface. */
+:root {
+  color-scheme: light;
+  --text-muted: #5f6c56;
+  --focus: #52694c;
+  --control-border: #7b886f;
+}
+
+.eyebrow, .workspace-label, .nav-item, .sidebar-note, .breadcrumb,
+.access-badge, .view-button, .date-label, .demo-banner, .demo-pill,
+.hero p, .hero-note, .stats span, .section-heading p, .subtle-label,
+.scenes small, .count, .status-dot, .room-tabs button,
+.room-label, .device-reading > span, .thermostat span, .select-label,
+.select-label select, .section-label, .pickup-main p, .calendar,
+.card-foot, .text-button, .house-note p, .guest-link, footer,
+.tiny-badge, .number, .guide-item p, .contact span:not(.avatar),
+.contact p, .guest-note, .content-notice, .page-intro p, .task small,
+.task.done strong, .integration-card p, .integration-grid p,
+.guide-item h3, .contact strong, .demo-banner strong, .house-note h3,
+dialog label, .dialog-close, .loading {
+  color: var(--text-muted);
+}
+
+.room-tabs button.selected { color: var(--accent); }
+.owner-profile > .icon-button { color: var(--accent); }
+.step-button { color: var(--accent); border-color: var(--control-border); }
+.select-label select, dialog input { border-color: var(--control-border); }
+.switch { background: #737e69; }
+.switch.on { background: #52694c; }
+input[type=range] { accent-color: var(--accent); }
+
+button:focus-visible, a:focus-visible, input:focus-visible,
+select:focus-visible, [tabindex="-1"]:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+.room-tabs, .sidebar nav { padding: 6px; margin-left: -6px; margin-right: -6px; }
+.rooms-section { min-width: 0; }
+.skip-link {
+  position: fixed;
+  left: 12px;
+  top: 12px;
+  z-index: 50;
+  padding: 12px 18px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  transform: translateY(-200%);
+}
+.skip-link:focus { transform: none; }
+
+/* Follow the reader's system setting; no extra preference to manage. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #1c241d;
+    --surface: #252e25;
+    --text: #e3e9dc;
+    --text-muted: #bbc8ae;
+    --border: #475341;
+    --accent: #c0d5aa;
+    --accent-fg: #1c2916;
+    --sage: #303e2c;
+    --focus: #d2e8b9;
+    --control-border: #94a783;
+  }
+  .sidebar { background: #202a21; }
+  /* Avoid a flash of light selected backgrounds when the system theme changes. */
+  .nav-item { transition: none; }
+  .hero, .house-note, .guide-columns .pickup-card,
+  .demo-banner, .integration-card { background: #2b3829; border-color: var(--border); }
+  .brand-icon, .profile-avatar, .nav-item.active, .nav-item:hover,
+  .room-tabs button.selected, .room-tabs button:hover,
+  .note-icon, .avatar, .calendar span, .integration-symbol {
+    background: #36452f;
+  }
+  .device-card.is-on { background: #293325; }
+  .scene-icon.morning, .scene-icon.evening, .scene-icon.away,
+  .device-icon, .is-on .device-icon, .device-icon.climate,
+  .avatar.emergency { background: #3a4230; }
+  .select-label select, dialog input { background: var(--bg); }
+  .brand, .nav-item.active, .hero h2, .device-card h3,
+  .device-reading > strong, .thermostat strong, .pickup-main h3,
+  .house-note h3, .guide-item h3, .contacts-card > h3,
+  .contact strong, .page-intro h2 { color: var(--text); }
+  .brand-icon, .profile-avatar, .scene-icon, .device-icon,
+  .is-on .device-icon, .device-icon.climate, .note-icon,
+  .avatar, .avatar.emergency, .integration-symbol,
+  .stats .icon, .range-label > .icon, .guide-title > .icon,
+  .owner-profile > .icon, .owner-profile > .icon-button,
+  .scenes > button > .icon, .demo-banner strong, .breadcrumb strong,
+  .login-mark, .title-dot { color: var(--accent); }
+  .owner-profile, .demo-pill, .hero, .device-card.is-on,
+  .count, .room-tabs button.selected, .calendar, .card-foot,
+  .contact, .tiny-badge, .content-notice, .access-badge {
+    border-color: var(--border);
+  }
+  .switch { background: #88977c; }
+  .switch.on { background: var(--accent); }
+  .switch span { background: #182212; }
+  .primary:hover { background: #d2e8b9; }
+  #login-error { color: #ffb8a3; }
+  #toast { background: #303e2a; color: var(--text); border-color: var(--border); }
+  #toast.error { background: #4a2d26; color: #ffcfbe; border-color: #a47766; }
+  .house-art { opacity: .85; }
+}

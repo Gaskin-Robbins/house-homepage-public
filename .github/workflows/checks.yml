@@ -1,0 +1,41 @@
+name: Checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check static/app.js
+  privacy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check for private configuration and personal details
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          SCAN_RANGE="$(python3 .github/check_privacy.py --range-for "$BASE" "$DEFAULT_BRANCH")"
+          python3 .github/check_privacy.py "$SCAN_RANGE"
+          echo "SCAN_RANGE=$SCAN_RANGE" >> "$GITHUB_ENV"
+      - name: Scan new commits and current files for secrets
+        run: |
+          scan() {
+            docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/repo:ro" \
+              ghcr.io/gitleaks/gitleaks:v8.28.0@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854 \
+              "$@"
+          }
+          scan git --redact=100 --log-opts="--diff-merges=first-parent $SCAN_RANGE" /repo
+          scan dir --redact=100 /repo

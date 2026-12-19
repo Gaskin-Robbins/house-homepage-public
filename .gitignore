@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+.env
+/config/*
+!/config/house.example.json
+!/config/devices.example.json
+artifacts/

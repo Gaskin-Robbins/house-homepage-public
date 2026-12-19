@@ -1,0 +1,411 @@
+import json
+import tempfile
+import unittest
+import zoneinfo
+from datetime import date
+from pathlib import Path
+
+from unittest import mock
+
+from app import DEFAULT_PORT, config_path, create_app, resolve_port
+from devices import MockDevices
+
+
+SAMPLES = Path(__file__).resolve().parents[1] / 'config'
+
+
+class HouseTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.config = {
+            "TESTING": True, "DATA_DIR": self.directory.name, "SECRET_KEY": "a-test-secret-that-is-not-for-deployment",
+            "HOUSE_CONFIG": SAMPLES / 'house.example.json', "DEVICE_CONFIG": SAMPLES / 'devices.example.json',
+        }
+        self.app = create_app(self.config)
+        self.client = self.app.test_client()
+        self.csrf = self.client.get('/api/session').json['csrf']
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def mutate(self, path, body, method='post', csrf=None):
+        return getattr(self.client, method)(path, json=body, headers={'X-CSRF-Token': self.csrf if csrf is None else csrf})
+
+    def login(self):
+        result = self.mutate('/api/login', {'password': 'welcome-home'})
+        self.assertEqual(result.status_code, 200)
+        self.csrf = result.json['csrf']
+
+    def test_guest_can_read_guide_but_not_owner_data_or_controls(self):
+        guide = self.client.get('/api/guide')
+        self.assertEqual(guide.status_code, 200)
+        self.assertEqual(len(guide.json['contacts']), 3)
+        self.assertEqual(date.fromisoformat(guide.json['pickup']['date']).weekday(), guide.json['pickup']['weekday'])
+        for path in ['/api/devices', '/api/maintenance']:
+            self.assertEqual(self.client.get(path).status_code, 401)
+        self.assertEqual(self.mutate('/api/devices/living-lamp', {'on': False}, 'patch').status_code, 401)
+        self.assertEqual(self.mutate('/api/scenes/away', {}).status_code, 401)
+        self.assertEqual(self.mutate('/api/maintenance/filter', {'done': True}, 'patch').status_code, 401)
+
+    def test_config_dir_resolves_private_then_checkout_then_examples_per_file(self):
+        root = Path(self.directory.name)
+        checkout = root / 'config'
+        private = root / 'private checkout'
+        checkout.mkdir()
+        private.mkdir()
+        for sample in SAMPLES.glob('*.example.json'):
+            (checkout / sample.name).write_bytes(sample.read_bytes())
+        house = json.loads((checkout / 'house.example.json').read_bytes())
+        house['name'] = 'Private guide'
+        (private / 'house.json').write_text(json.dumps(house), encoding='utf-8')
+        devices = (checkout / 'devices.example.json').read_bytes()
+        (checkout / 'devices.json').write_bytes(devices)
+        options = {key: value for key, value in self.config.items() if key not in {'HOUSE_CONFIG', 'DEVICE_CONFIG'}}
+
+        with mock.patch('app.ROOT', root), mock.patch.dict('os.environ', CONFIG_DIR=str(private)):
+            app = create_app(options)
+            self.assertEqual(app.config['HOUSE_CONFIG'], private / 'house.json')
+            self.assertEqual(app.test_client().get('/api/guide').json['name'], 'Private guide')
+            self.assertEqual(app.config['DEVICE_CONFIG'], checkout / 'devices.json')
+
+            (private / 'house.json').unlink()
+            (checkout / 'devices.json').unlink()
+            app = create_app(options)
+            self.assertEqual(app.config['HOUSE_CONFIG'], checkout / 'house.example.json')
+            self.assertEqual(app.config['DEVICE_CONFIG'], checkout / 'devices.example.json')
+
+    def test_house_guide_updates_on_refresh(self):
+        path = Path(self.directory.name) / 'house.json'
+        self.app.config['HOUSE_CONFIG'] = path
+        sample_path = SAMPLES / 'house.example.json'
+        sample = sample_path.read_text(encoding='utf-8')
+        path.write_text(sample, encoding='utf-8')
+        self.assertEqual(self.client.get('/api/guide').json['pickup']['weekday'], 2)
+
+        house = json.loads(sample)
+        house['pickup'].update(weekday=4, time='8:00 AM')
+        house['maintenance'] = [{'title': 'Mudroom', 'text': 'Leave muddy shoes on the mat.'}]
+        house['contacts'] = [{'name': 'House host', 'role': 'Host', 'detail': 'Call first.', 'phone': '+1 (202) 555-0148'}]
+        edited = path.with_suffix('.tmp')
+        edited.write_text(json.dumps(house), encoding='utf-8')
+        edited.replace(path)
+
+        guide = self.client.get('/api/guide')
+        self.assertEqual(guide.status_code, 200)
+        self.assertEqual(guide.json['pickup']['time'], '8:00 AM')
+        self.assertEqual(date.fromisoformat(guide.json['pickup']['date']).weekday(), 4)
+        self.assertEqual(guide.json['maintenance'], house['maintenance'])
+        self.assertEqual(guide.json['contacts'], house['contacts'])
+
+    def test_mounted_checkout_falls_back_to_the_bundled_example(self):
+        root = Path(self.directory.name)
+        checkout = root / 'checkout'
+        checkout.mkdir()
+        (checkout / 'devices.json').touch()
+        config_dir = {'CONFIG_DIR': str(root / 'empty'), 'CHECKOUT_CONFIG_DIR': str(checkout)}
+        with mock.patch.dict('os.environ', config_dir):
+            self.assertEqual(config_path('devices.json'), checkout / 'devices.json')
+            self.assertEqual(config_path('house.json'), SAMPLES / 'house.example.json')
+
+    def test_house_guide_works_without_system_timezone_data(self):
+        self.addCleanup(zoneinfo.reset_tzpath, zoneinfo.TZPATH)
+        self.addCleanup(zoneinfo.ZoneInfo.clear_cache)
+        zoneinfo.reset_tzpath(())
+        zoneinfo.ZoneInfo.clear_cache()
+        guide = self.client.get('/api/guide')
+        self.assertEqual(guide.status_code, 200, guide.json)
+
+    def test_house_guide_errors_point_to_the_edit_without_publishing_it(self):
+        path = Path(self.directory.name) / 'house.json'
+        sample = json.loads(self.app.config['HOUSE_CONFIG'].read_text(encoding='utf-8'))
+        self.app.config['HOUSE_CONFIG'] = path
+        for override, field in (
+            ({'pickup': {**sample['pickup'], 'weekday': 7}}, 'pickup.weekday'),
+            ({'pickup': {**sample['pickup'], 'weekday': True}}, 'pickup.weekday'),
+            ({'timezone': 'Not/AZone'}, 'timezone'),
+            ({'demo_content': 'false'}, 'demo_content'),
+            ({'maintenance': [{'title': 'No text'}]}, 'maintenance entry 1.text'),
+            ({'contacts': [{**sample['contacts'][0], 'phone': '555-0100 ext. 3'}]}, 'contacts entry 1.phone'),
+            ({'private': 'Never return this'}, 'unsupported field'),
+            ({'wifi': {'network': 'Guest', 'instructions': 'Ask host', 'password': 'Never return this'}}, 'unsupported field'),
+            ({'wifi': {'network': 42, 'instructions': 'Ask host'}}, 'wifi.network'),
+            ({'wifi': {'network': 'Guest', 'instructions': ''}}, 'wifi.instructions'),
+            ({'house_rules': [{'title': 'Quiet hours'}]}, 'house_rules entry 1.text'),
+            ({'house_rules': 'Not a list'}, 'house_rules'),
+            ({'address': 42}, 'address'),
+        ):
+            with self.subTest(field=field, override=override):
+                path.write_text(json.dumps({**sample, **override}), encoding='utf-8')
+                guide = self.client.get('/api/guide')
+                self.assertEqual(guide.status_code, 503)
+                self.assertEqual(guide.json['code'], 'invalid_house_guide')
+                self.assertIn(field, guide.json['error'])
+                self.assertNotIn('Never return this', guide.get_data(as_text=True))
+
+        path.write_text('{\n  "name": }', encoding='utf-8')
+        guide = self.client.get('/api/guide')
+        self.assertEqual(guide.status_code, 503)
+        self.assertIn('line 2, column', guide.json['error'])
+        path.write_text(json.dumps(sample), encoding='utf-8')
+        self.assertEqual(self.client.get('/api/guide').status_code, 200)
+
+    def test_guest_essentials_are_optional_and_refresh_with_the_guide(self):
+        path = Path(self.directory.name) / 'house.json'
+        house = json.loads(self.app.config['HOUSE_CONFIG'].read_text(encoding='utf-8'))
+        self.app.config['HOUSE_CONFIG'] = path
+        for field in ('wifi', 'house_rules', 'address'):
+            house.pop(field, None)
+        path.write_text(json.dumps(house), encoding='utf-8')
+        self.assertEqual(self.client.get('/api/guide').status_code, 200)
+
+        essentials = {'wifi': {'network': 'Guest network', 'instructions': 'Ask host for the password.'},
+                      'house_rules': [{'title': 'Parking', 'text': 'Use the marked space.'}],
+                      'address': '123 Example Street'}
+        house.update(essentials)
+        path.write_text(json.dumps(house), encoding='utf-8')
+        guide = self.client.get('/api/guide')
+        self.assertEqual(guide.status_code, 200)
+        for field, value in essentials.items():
+            self.assertEqual(guide.json[field], value)
+
+    def test_house_guide_rejects_duplicate_fields(self):
+        path = Path(self.directory.name) / 'house.json'
+        sample = self.app.config['HOUSE_CONFIG'].read_text(encoding='utf-8')
+        self.app.config['HOUSE_CONFIG'] = path
+        path.write_text(sample.replace('"weekday":', '"weekday": 4, "weekday":', 1), encoding='utf-8')
+
+        guide = self.client.get('/api/guide')
+        self.assertEqual(guide.status_code, 503)
+        self.assertEqual(guide.json['code'], 'invalid_house_guide')
+        self.assertIn('pickup.weekday appears more than once', guide.json['error'])
+
+    def test_login_csrf_rotation_and_logout_revoke_access(self):
+        self.assertEqual(self.mutate('/api/login', {'password': 'wrong'}).status_code, 401)
+        self.assertEqual(self.mutate('/api/login', {'password': 'welcome-home'}, csrf='bad-token').status_code, 403)
+        old_csrf = self.csrf
+        self.login()
+        self.assertNotEqual(old_csrf, self.csrf)
+        self.assertEqual(self.client.get('/api/devices').status_code, 200)
+        self.assertEqual(self.mutate('/api/devices/living-lamp', {'on': False}, 'patch', csrf=old_csrf).status_code, 403)
+        self.assertEqual(self.mutate('/api/logout', {}).status_code, 200)
+        self.assertEqual(self.client.get('/api/devices').status_code, 401)
+
+    def test_updates_and_checklist_survive_new_app_instance(self):
+        self.login()
+        self.assertEqual(self.mutate('/api/devices/living-lamp', {'on': False, 'brightness': 31}, 'patch').status_code, 200)
+        self.assertEqual(self.mutate('/api/devices/climate', {'target': 69, 'mode': 'heat'}, 'patch').status_code, 200)
+        self.assertEqual(self.mutate('/api/devices/office-fan', {'on': True, 'speed': 'high'}, 'patch').status_code, 200)
+        self.assertEqual(self.mutate('/api/maintenance/filter', {'done': True}, 'patch').status_code, 200)
+        new_app = create_app(self.config)
+        with new_app.test_client() as client:
+            token = client.get('/api/session').json['csrf']
+            client.post('/api/login', json={'password': 'welcome-home'}, headers={'X-CSRF-Token': token})
+            devices = {device['id']: device for device in client.get('/api/devices').json['devices']}
+            self.assertFalse(devices['living-lamp']['on'])
+            self.assertEqual(devices['living-lamp']['brightness'], 31)
+            self.assertEqual(devices['climate']['target'], 69)
+            self.assertEqual(devices['office-fan']['speed'], 'high')
+            self.assertTrue(client.get('/api/maintenance').json['tasks']['filter'])
+
+    def test_invalid_updates_never_change_state(self):
+        self.login()
+        before = self.client.get('/api/devices').json
+        cases = [('living-lamp', {'brightness': 101}), ('living-lamp', {'brightness': True}), ('climate', {'target': 0}), ('climate', {'mode': 'broken'}), ('office-fan', {'speed': 'turbo'}), ('living-lamp', {'room': 'Private'}), ('living-lamp', {'on': 'true'}), ('living-lamp', {}), ('living-lamp', []), ('living-lamp', None)]
+        for device_id, body in cases:
+            result = self.mutate(f'/api/devices/{device_id}', body, 'patch')
+            self.assertIn(result.status_code, (400, 415), (device_id, body))
+        self.assertEqual(self.client.get('/api/devices').json, before)
+        self.assertEqual(self.mutate('/api/devices/missing', {'on': False}, 'patch').status_code, 404)
+
+    def test_owner_can_manage_private_house_todos(self):
+        self.assertEqual(self.mutate('/api/maintenance', {'title': 'Private job'}).status_code, 401)
+        self.assertEqual(self.mutate('/api/maintenance/filter', {}, 'delete').status_code, 401)
+        self.login()
+        created = self.mutate('/api/maintenance', {'title': '  Book chimney sweep  ', 'detail': '<call the host>'})
+        self.assertEqual(created.status_code, 201)
+        task_id = created.json['id']
+        path = f'/api/maintenance/{task_id}'
+        self.assertEqual(self.mutate(path, {'title': 'Sweep both chimneys', 'done': True}, 'patch').status_code, 200)
+        item = next(item for item in self.client.get('/api/maintenance').json['items'] if item['id'] == task_id)
+        self.assertEqual(item, dict(id=task_id, title='Sweep both chimneys', detail='<call the host>', done=True))
+        self.assertEqual(self.mutate(path, {}, 'delete', csrf='wrong').status_code, 403)
+        self.assertEqual(self.mutate(path, {}, 'delete').status_code, 200)
+        self.assertEqual(self.mutate(path, {'done': False}, 'patch').status_code, 404)
+        self.assertEqual(self.mutate(path, {}, 'delete').status_code, 404)
+
+    def test_todo_validation_does_not_modify_existing_tasks(self):
+        self.login()
+        before = self.client.get('/api/maintenance').json
+        for body in ({}, {'title': ' '}, {'title': 5}, {'title': 'x' * 161}, {'title': 'x', 'detail': 'y' * 501}, {'title': 'x', 'done': 1}, {'title': 'x', 'id': 'filter'}, []):
+            self.assertEqual(self.mutate('/api/maintenance', body).status_code, 400)
+            self.assertEqual(self.mutate('/api/maintenance/filter', body, 'patch').status_code, 400)
+        self.assertEqual(self.client.get('/api/maintenance').json, before)
+
+    def test_legacy_checklist_migrates_and_deletions_do_not_reappear(self):
+        import sqlite3
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / 'house.sqlite3'
+            with sqlite3.connect(database) as db:
+                db.execute('CREATE TABLE tasks (id TEXT PRIMARY KEY, done INTEGER NOT NULL)')
+                db.execute("INSERT INTO tasks VALUES ('filter', 1)")
+            config = {**self.config, 'DATA_DIR': directory}
+            for restart in range(2):
+                with create_app(config).test_client() as client:
+                    token = client.get('/api/session').json['csrf']
+                    token = client.post('/api/login', json={'password': 'welcome-home'}, headers={'X-CSRF-Token': token}).json['csrf']
+                    headers = {'X-CSRF-Token': token}
+                    checklist = client.get('/api/maintenance').json
+                    self.assertTrue(checklist['tasks']['filter'])
+                    self.assertTrue(next(item for item in checklist['items'] if item['id'] == 'filter')['title'])
+                    if restart == 0:
+                        self.assertEqual(client.delete('/api/maintenance/detectors', json={}, headers=headers).status_code, 200)
+                        self.assertEqual(client.post('/api/maintenance', json={'title': 'Custom renovation job'}, headers=headers).status_code, 201)
+                    else:
+                        self.assertNotIn('detectors', checklist['tasks'])
+                        self.assertIn('Custom renovation job', [item['title'] for item in checklist['items']])
+
+    def test_interrupted_checklist_upgrade_rolls_back_schema_and_data(self):
+        import sqlite3
+        from pathlib import Path
+        from unittest.mock import patch
+        connect = sqlite3.connect
+        class InterruptedUpgrade(sqlite3.Connection):
+            def execute(self, sql, *args):
+                if 'ADD COLUMN detail' in sql:
+                    raise RuntimeError('Simulated shutdown during upgrade')
+                return super().execute(sql, *args)
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / 'house.sqlite3'
+            with connect(database) as db:
+                db.execute('CREATE TABLE tasks (id TEXT PRIMARY KEY, done INTEGER NOT NULL)')
+                db.execute("INSERT INTO tasks VALUES ('filter', 1)")
+            config = {**self.config, 'DATA_DIR': directory}
+            with patch('app.sqlite3.connect', side_effect=lambda *args, **kwargs: connect(*args, **kwargs, factory=InterruptedUpgrade)):
+                with self.assertRaisesRegex(RuntimeError, 'Simulated shutdown'):
+                    create_app(config)
+            with connect(database) as db:
+                self.assertEqual([column[1] for column in db.execute('PRAGMA table_info(tasks)')], ['id', 'done'])
+                self.assertEqual(db.execute('SELECT done FROM tasks').fetchone()[0], 1)
+            create_app(config)
+            with connect(database) as db:
+                self.assertEqual(db.execute("SELECT title, done FROM tasks WHERE id = 'filter'").fetchone(), ('Check the HVAC filter', 1))
+
+    def test_custom_inventory_updates_devices_but_preserves_saved_settings(self):
+        self.login()
+        self.assertEqual(self.mutate('/api/devices/living-lamp', {'brightness': 31}, 'patch').status_code, 200)
+        path = Path(self.directory.name) / 'devices.json'
+        inventory = [
+            {'id': 'study-fan', 'name': 'Standing fan', 'room': 'Study', 'kind': 'fan'},
+            {'id': 'living-lamp', 'name': 'Desk lamp', 'room': 'Study', 'kind': 'light'},
+        ]
+        path.write_text(json.dumps(inventory), encoding='utf-8')
+        self.client = create_app({**self.config, 'DEVICE_CONFIG': path}).test_client()
+        self.csrf = self.client.get('/api/session').json['csrf']
+        self.login()
+
+        devices = self.client.get('/api/devices').json['devices']
+        self.assertEqual([device['id'] for device in devices], ['study-fan', 'living-lamp'])
+        self.assertEqual(devices[0]['speed'], 'low')
+        self.assertEqual(devices[1], {**inventory[1], 'on': True, 'brightness': 31})
+        self.assertEqual(self.mutate('/api/devices/porch-light', {'on': False}, 'patch').status_code, 404)
+        scene = self.mutate('/api/scenes/away', {}).json['devices']
+        self.assertEqual([device['id'] for device in scene], ['study-fan', 'living-lamp'])
+        self.assertFalse(scene[1]['on'])
+
+    def test_invalid_inventory_reports_the_entry_at_startup(self):
+        path = Path(self.directory.name) / 'devices.json'
+        config = {**self.config, 'DEVICE_CONFIG': path}
+        device = {'id': 'study-fan', 'name': 'Standing fan', 'room': 'Study', 'kind': 'fan'}
+        for contents, message in (
+            ('[', r'Invalid JSON at line 1, column'),
+            (json.dumps([device, device]), r'Device 2\.id is already used'),
+            (json.dumps([{**device, 'kind': 'switch'}]), r'Device 1\.kind'),
+        ):
+            with self.subTest(contents=contents):
+                path.write_text(contents, encoding='utf-8')
+                with self.assertRaisesRegex(RuntimeError, r'Check devices\.json: ' + message):
+                    create_app(config)
+    def test_scenes_have_documented_effects(self):
+        self.login()
+        self.mutate('/api/devices/living-lamp', {'brightness': 31}, 'patch')
+        devices = self.mutate('/api/scenes/away', {}).json['devices']
+        self.assertTrue(all(not device['on'] for device in devices if device['kind'] != 'climate'))
+        self.assertEqual(next(device['brightness'] for device in devices if device['id'] == 'living-lamp'), 31)
+        self.assertEqual(next(device['target'] for device in devices if device['kind'] == 'climate'), 78)
+        devices = self.mutate('/api/scenes/evening', {}).json['devices']
+        self.assertTrue(all(device['on'] and device['brightness'] == 45 for device in devices if device['kind'] == 'light'))
+        self.assertEqual(self.mutate('/api/scenes/not-real', {}).status_code, 400)
+
+    def test_light_dimming_and_power_remain_consistent(self):
+        self.login()
+        def update(changes):
+            response = self.mutate('/api/devices/living-lamp', changes, 'patch')
+            self.assertEqual(response.status_code, 200)
+            return response.json['device']
+        self.assertFalse(update({'brightness': 0})['on'])
+        restored = update({'on': True})
+        self.assertTrue(restored['on'])
+        self.assertGreater(restored['brightness'], 0)
+        update({'on': False})
+        dimmed = update({'brightness': 25})
+        self.assertTrue(dimmed['on'])
+        self.assertEqual(dimmed['brightness'], 25)
+        off = update({'on': False, 'brightness': 31})
+        self.assertFalse(off['on'])
+        self.assertEqual(off['brightness'], 31)
+
+    def test_non_demo_requires_strong_credentials(self):
+        for extra in ({'OWNER_PASSWORD': ''}, {'SECRET_KEY': 'short'}):
+            config = {**self.config, 'DEMO_MODE': False, 'OWNER_PASSWORD': 'a-long-owner-password', **extra}
+            with self.assertRaises(RuntimeError):
+                create_app(config)
+
+    def test_fresh_demo_generates_private_stable_session_key(self):
+        from pathlib import Path
+        config = {**self.config, 'SECRET_KEY': ''}
+        first = create_app(config)
+        keyfile = Path(self.directory.name) / 'session.key'
+        self.assertEqual(keyfile.stat().st_mode & 0o777, 0o600)
+        second = create_app(config)
+        self.assertEqual(first.config['SECRET_KEY'], second.config['SECRET_KEY'])
+        self.assertGreaterEqual(len(first.config['SECRET_KEY']), 32)
+
+    def test_local_owner_password_replaces_the_demo_password(self):
+        self.assertTrue(self.client.get('/api/session').json['demo_password'])
+        config = {**self.config, 'OWNER_PASSWORD': 'my-local-test-password'}
+        self.client = create_app(config).test_client()
+        session_info = self.client.get('/api/session').json
+        self.csrf = session_info['csrf']
+        self.assertTrue(session_info['demo'])
+        self.assertFalse(session_info['demo_password'])
+        self.assertEqual(self.mutate('/api/login', {'password': 'welcome-home'}).status_code, 401)
+        self.assertEqual(self.mutate('/api/login', {'password': config['OWNER_PASSWORD']}).status_code, 200)
+
+    def test_rate_limit_and_security_headers(self):
+        for _ in range(10):
+            self.assertEqual(self.mutate('/api/login', {'password': 'wrong'}).status_code, 401)
+        self.assertEqual(self.mutate('/api/login', {'password': 'wrong'}).status_code, 429)
+        response = self.client.get('/')
+        self.assertEqual(response.headers['X-Frame-Options'], 'DENY')
+        self.assertIn("script-src 'self'", response.headers['Content-Security-Policy'])
+        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        response.close()
+
+    def test_default_port_and_port_override(self):
+        self.assertEqual(DEFAULT_PORT, 8765)
+        with mock.patch.dict('os.environ', {}, clear=True):
+            self.assertEqual(resolve_port(), 8765)
+        with mock.patch.dict('os.environ', {'PORT': ''}, clear=True):
+            self.assertEqual(resolve_port(), 8765)
+        with mock.patch.dict('os.environ', {'PORT': '9000'}, clear=True):
+            self.assertEqual(resolve_port(), 9000)
+        self.assertEqual(resolve_port(' 8765 '), 8765)
+        for bad in ('0', '-1', '65536', 'abc', '8080.5', True):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    resolve_port(bad)
+
+
+if __name__ == '__main__':
+    unittest.main()

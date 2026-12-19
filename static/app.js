@@ -1,0 +1,301 @@
+/* No build step, external assets, or browser-side secrets. */
+const icons = {
+  home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21V12h6v9"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  light: '<path d="M9 18h6m-5 3h4M8.5 15.5a6 6 0 1 1 7 0L15 18H9Z"/><path d="M12 1v1M2 9H1m22 0h-1M4 3l1 1m14 0 1-1"/>',
+  climate: '<path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 4l3 3 3-3M9 20l3-3 3 3M3 10l4-1-1-4m12 14-1-4 4-1M6 19l1-4-4-1m18-4-4-1 1-4"/>',
+  fan: '<circle cx="12" cy="12" r="2"/><path d="M10 10C3-1 20-1 15 9m0 2c13-3 6 13 0 5m-4-2c-3 13-13-1-4-2"/>',
+  book: '<path d="M12 5C8 2 3 3 2 4v16c3-2 7-2 10 0 3-2 7-2 10 0V4c-1-1-6-2-10 1Zm0 0v15"/>',
+  tool: '<path d="m14 7 3 3 4-4a7 7 0 0 1-9 9l-6 6-3-3 6-6a7 7 0 0 1 9-9Z"/>',
+  plug: '<path d="M8 2v5m8-5v5M6 7h12v3a6 6 0 0 1-12 0Zm6 9v6"/>',
+  arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
+  shield: '<path d="m12 2 8 4v6c0 6-8 10-8 10S4 18 4 12V6Z"/><path d="m8 12 3 3 5-6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/>',
+  moon: '<path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>',
+  leaf: '<path d="M20 3C6 0 1 8 6 16c8 7 17 0 14-13ZM4 21l11-12"/>',
+  trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',
+  phone: '<path d="M7 3H3c-1 10 8 19 18 18v-4l-5-2-2 2a17 17 0 0 1-7-7l2-2Z"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4m-4 4v3"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-11v1"/>',
+};
+const icon = (name, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.home}</svg>`;
+const escape = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const state = {role:'guest', view:'guest', tab:'overview', room:'', devices:[], tasks:{}, guide:null, csrf:'', demo:true, busy:false};
+Object.assign(state, {taskItems:[], editingTask:null, taskDraft:{title:'', detail:''}});
+function resetTaskForm() {
+  state.editingTask = null; state.taskDraft = {title:'', detail:''};
+}
+async function loadTasks() {
+  const maintenance = await api('/maintenance');
+  state.tasks = maintenance.tasks; state.taskItems = maintenance.items;
+}
+let toastTimer;
+function toast(message, error = false) {
+  const el = document.querySelector('#toast');
+  el.textContent = message;
+  el.className = `visible${error ? ' error' : ''}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = ''; }, 4000);
+}
+async function api(path, method = 'GET', body) {
+  const response = await fetch(`/api${path}`, {method, headers:{'Content-Type':'application/json','X-CSRF-Token':state.csrf}, ...(body === undefined ? {} : {body:JSON.stringify(body)})});
+  const result = await response.json();
+  if (!response.ok) {
+    if (response.status === 401 && path !== '/login') {
+      state.role = 'guest'; state.view = 'guest'; state.devices = []; state.tasks = {}; state.taskItems = []; resetTaskForm(); render();
+    }
+    throw new Error(result.error || 'Something went wrong. Please try again.', {cause: result.code});
+  }
+  return result;
+}
+async function loadOwner() {
+  const [devices, maintenance] = await Promise.all([api('/devices'), api('/maintenance')]);
+  state.devices = devices.devices; state.tasks = maintenance.tasks;
+  state.taskItems = maintenance.items;
+}
+function restoreOwnerLocation() {
+  const [tab, query = ''] = location.hash.slice(1).split('?');
+  if (['overview','maintenance','guide','integrations'].includes(tab)) state.tab = tab;
+  const room = new URLSearchParams(query).get('room');
+  state.room = state.devices.some(device => device.room === room) ? room : '';
+}
+function ownerLocation() {
+  const room = state.room ? `?room=${encodeURIComponent(state.room)}` : '';
+  return `/owner#${state.tab}${room}`;
+}
+function pickupCard(compact = false) {
+  const pickup = state.guide.pickup;
+  const date = new Date(`${pickup.date}T12:00:00`);
+  const day = date.toLocaleDateString('en-US',{weekday:'long'});
+  return `<article class="card pickup-card ${compact ? 'compact' : ''}"><div class="section-label">${icon('trash')} NEXT PICKUP <span class="tiny-badge">${state.guide.demo_content ? 'Example schedule' : 'Weekly schedule'}</span></div><div class="pickup-main"><div><h3>${pickup.days_away === 0 ? 'Today' : pickup.days_away === 1 ? 'Tomorrow' : day}</h3><p>${escape(pickup.bins)} <span class="dot-separator">·</span> ${escape(pickup.time)}</p></div><div class="calendar"><span>${date.toLocaleDateString('en-US',{month:'short'})}</span><strong>${date.getDate()}</strong></div></div>${!compact ? `<p class="muted small">${escape(pickup.instructions)}</p>` : ''}<div class="card-foot">${compact ? '<button class="text-button" data-nav="guide">Pickup details '+icon('arrow')+'</button>' : icon('info')+' Confirm collection day with your host.'}</div></article>`;
+}
+function hero(guest) {
+  return `<section class="hero"><div class="hero-copy"><span class="eyebrow">${guest ? 'WELCOME TO OUR LITTLE CORNER' : 'YOUR HOME, AT A GLANCE'}</span><h2>${guest ? 'Make yourself<br>at home.' : 'A little more<br>at home.'}</h2><p>${guest ? escape(state.guide.welcome) : 'The little things, all in one place.<br>Settle in. Your house is in good hands.'}</p><span class="hero-note">${icon(guest ? 'leaf' : 'home')} ${guest ? 'A few helpful things for your stay' : 'Old house. A new chapter.'}</span></div><img src="/static/house.svg" alt="An illustrated green-roofed house surrounded by trees" class="house-art"></section>`;
+}
+function deviceCard(device) {
+  const active = device.on;
+  let control;
+  if (device.kind === 'climate') {
+    control = `<div class="thermostat"><button class="step-button" data-device="${device.id}" data-step="-1" aria-label="Decrease target temperature" ${device.target <= 60 ? 'disabled' : ''}>−</button><div><strong>${device.target}<sup>°</sup></strong><span>Target · ${device.temperature}° inside</span></div><button class="step-button" data-device="${device.id}" data-step="1" aria-label="Increase target temperature" ${device.target >= 85 ? 'disabled' : ''}>+</button></div><label class="select-label">Mode <select data-device="${device.id}" data-setting="mode" aria-label="${escape(device.name)} mode">${['cool','heat','auto','off'].map(mode => `<option value="${mode}" ${mode === device.mode ? 'selected' : ''}>${mode[0].toUpperCase()+mode.slice(1)}</option>`).join('')}</select></label>`;
+  } else if (device.kind === 'light') {
+    control = `<div class="device-reading light-level"><strong>${device.brightness}<span>%</span></strong><span>${active ? 'Brightness' : 'Off · brightness when on'}</span></div><label class="range-label"><span class="sr-only">${escape(device.name)} brightness</span>${icon('sun')}<input type="range" min="0" max="100" value="${device.brightness}" data-device="${device.id}" data-setting="brightness" aria-label="${escape(device.name)} brightness">${icon('sun')}</label>`;
+  } else {
+    control = `<div class="device-reading"><strong class="word-reading">${active ? 'On' : 'Off'}</strong><span>Keep things breezy</span></div><label class="select-label">Speed <select data-device="${device.id}" data-setting="speed" aria-label="${escape(device.name)} speed">${['low','medium','high'].map(speed => `<option value="${speed}" ${speed === device.speed ? 'selected' : ''}>${speed[0].toUpperCase()+speed.slice(1)}</option>`).join('')}</select></label>`;
+  }
+  return `<article class="card device-card ${active ? 'is-on' : ''}"><div class="device-top"><div class="device-icon ${device.kind}">${icon(device.kind)}</div>${device.kind === 'climate' ? '<span class="status-dot">Mock</span>' : `<button class="switch ${active ? 'on' : ''}" role="switch" aria-checked="${active}" aria-label="${escape(device.name)} power" data-power="${device.id}"><span></span></button>`}</div><p class="room-label">${escape(device.room)}</p><h3>${escape(device.name)}</h3>${control}</article>`;
+}
+const deviceRooms = () => ['', ...new Set(state.devices.map(device => device.room))];
+function overview() {
+  const lights = state.devices.filter(device => device.kind === 'light' && device.on).length;
+  const climate = state.devices.find(device => device.kind === 'climate');
+  const rooms = deviceRooms();
+  const devices = state.devices.filter(device => !state.room || state.room === device.room);
+  return `${hero(false)}<div class="stats"><div>${icon('light')}<strong>${lights} lights on</strong><span>A little glow</span></div><div>${icon('climate')}<strong>${climate ? `${climate.temperature}° inside` : 'No thermostat'}</strong><span>${climate ? 'Mock reading' : 'No mock temperature'}</span></div><div>${icon('shield')}<strong>Just a demo</strong><span>No real devices connected</span></div></div><section class="scenes-section"><div class="section-heading"><div><h2>Set the mood</h2><p>A small change for the whole house.</p></div><span class="subtle-label">QUICK SCENES</span></div><div class="scenes"><button data-scene="morning"><span class="scene-icon morning">${icon('sun')}</span><span><strong>Good morning</strong><small>Indoor lights 80% · outside off · AC 72°F Auto · fan off</small></span>${icon('arrow')}</button><button data-scene="evening"><span class="scene-icon evening">${icon('moon')}</span><span><strong>Cozy evening</strong><small>All lights 45% · AC 72°F Auto · fan off</small></span>${icon('arrow')}</button><button data-scene="away"><span class="scene-icon away">${icon('leaf')}</span><span><strong>Heading out</strong><small>Lights &amp; fan off · AC 78°F Auto</small></span>${icon('arrow')}</button></div></section><div class="dashboard-bottom"><section class="rooms-section"><div class="section-heading"><div><h2>Around the house <span class="count">${devices.length}</span></h2><p>All your everyday comforts.</p></div><span class="status-dot">Demo devices</span></div><div class="room-tabs" role="group" aria-label="Filter devices by room">${rooms.map((room, index) => `<button data-room="${index}" class="${state.room === room ? 'selected' : ''}" aria-pressed="${state.room === room}">${room ? escape(room) : 'All rooms'}</button>`).join('')}</div><div class="devices">${devices.map(deviceCard).join('') || '<p class="muted">No mock devices configured.</p>'}</div></section><aside class="right-rail">${pickupCard(true)}<article class="card house-note"><span class="note-icon">${icon('tool')}</span><p class="eyebrow">A NEW CHAPTER</p><h3>Good things take<br>a little time.</h3><p class="muted small">An old house, a fresh start. Keep the next little jobs in one place.</p><button class="text-button" data-nav="maintenance">House to-dos ${icon('arrow')}</button></article><button class="guest-link" data-action="guest">${icon('book')} Take a peek at the guest guide ${icon('arrow')}</button></aside></div>`;
+}
+function guidePage(guest) {
+  const guide = state.guide;
+  const notes = items => items.map((item,index) => `<article class="guide-item"><span class="number">${String(index+1).padStart(2,'0')}</span><div><h3>${escape(item.title)}</h3><p>${escape(item.text)}</p></div></article>`).join('');
+  const rules = guide.house_rules || [];
+  return `<div class="guest-guide">
+    ${guide.demo_content ? `<div class="guide-notice">${icon('info')}<p><strong>Sample guide — confirm with your host.</strong><br>Pickup, house rules and contacts are examples, not verified house details.</p></div>` : ''}
+    <nav class="guide-shortcuts" aria-label="Find guest information">
+      ${[['pickup','Trash pickup'],['wifi','Wi-Fi'],['rules','House rules'],['care','House care'],['contacts','Contacts']].map(([id,label]) => `<a href="/guest#guest-${id}">${label}</a>`).join('')}
+    </nav>
+    ${guest ? hero(true) : '<div class="page-intro"><span class="eyebrow">THE SHARED SIDE OF HOME</span><h2>The house guide</h2><p>Everything here is visible to guests. Keep private details elsewhere.</p></div>'}
+    <div class="guide-columns"><section>
+      <section aria-labelledby="guest-pickup"><h2 id="guest-pickup" tabindex="-1">Trash pickup</h2>${pickupCard()}</section>
+      <section class="guide-section card guest-essentials" aria-labelledby="guest-wifi"><h2 id="guest-wifi" tabindex="-1">Wi-Fi</h2>
+        <h3>${guide.wifi?.network ? `Network: ${escape(guide.wifi.network)}` : 'Connection details from your host'}</h3>
+        <p>${escape(guide.wifi?.instructions || 'Ask your host for the guest network name and password. Keep connection details private.')}</p>
+      </section>
+      <section class="guide-section" aria-labelledby="guest-rules"><h2 id="guest-rules" tabindex="-1">House rules</h2>
+        ${rules.length ? notes(rules) : '<p>Please ask your host about parking, quiet hours, pets, smoking and checkout arrangements. House rules have not been published yet.</p>'}
+      </section>
+      <section class="guide-section" aria-labelledby="guest-care"><h2 id="guest-care" tabindex="-1">House care &amp; maintenance</h2>
+        ${guide.maintenance.length ? notes(guide.maintenance) : '<p>No house care notes have been published yet. Report problems to your host; please do not attempt repairs yourself.</p>'}
+      </section>
+    </section><aside><article class="card contacts-card" aria-labelledby="guest-contacts">
+      <div class="section-label">${icon('phone')} GOOD PEOPLE TO KNOW</div><h2 id="guest-contacts" tabindex="-1">Useful contacts</h2>
+      <p class="muted small">For immediate danger, use your local emergency number. Do not wait for a reply from your host.</p>
+      ${guide.contacts.map((contact,index) => `<div class="contact"><span class="avatar">${escape(contact.name[0])}</span><div><strong>${escape(contact.name)}</strong><span>${escape(contact.role)}</span><p>${escape(contact.detail)}</p>${contact.phone && /^\+?[\d ()-]+$/.test(contact.phone) ? `<a href="tel:${escape(contact.phone)}" aria-label="Call ${escape(contact.name)} at ${escape(contact.phone)}">${escape(contact.phone)}</a>` : '<small class="contact-fallback">Phone number not provided.</small>'}</div></div>`).join('')}
+      <p class="arrival-note">Before your stay, save your host’s phone number and the house address offline. ${guide.contacts.length ? 'If a number is missing, ask the person who invited you.' : 'No contacts have been published yet; contact the person who invited you.'}</p>
+      ${guide.address ? `<address class="contact-address"><strong>House address</strong><br>${escape(guide.address)}</address>` : '<p class="arrival-note"><strong>House address not provided.</strong><br>Confirm it with your host so you can share your location in an emergency.</p>'}
+    </article><div class="guest-note">${icon('leaf')}<p>Thank you for being part<br>of our home's story.</p></div></aside></div>
+  </div>`;
+}
+function maintenancePage() {
+  const tasks = state.taskItems;
+  return `<div class="page-intro"><span class="eyebrow">A LITTLE CARE, REGULARLY</span><h2>Look after the place.</h2><p>A simple owner-only checklist for the next small jobs.</p></div>
+    <div class="maintenance-layout"><section class="card task-card">
+    <div class="section-heading"><h2>House to-dos</h2><span class="tiny-badge">${tasks.filter(task => state.tasks[task.id]).length} of ${tasks.length} done</span></div>
+    ${tasks.map(task => `<div class="task-row"><label class="task ${state.tasks[task.id] ? 'done' : ''}"><input type="checkbox" data-task="${task.id}" ${state.tasks[task.id] ? 'checked' : ''}><span><strong>${escape(task.title)}</strong><small>${escape(task.detail)}</small></span></label>
+      <div class="task-actions"><button class="text-button" data-edit-task="${task.id}" aria-label="Edit ${escape(task.title)}">Edit</button><button class="text-button" data-delete-task="${task.id}" aria-label="Remove ${escape(task.title)}">Remove</button></div></div>`).join('')}
+    ${tasks.length ? '' : '<p class="muted">Nothing on your list. Add the next small job below.</p>'}
+    <form id="task-form" class="task-form"><h3>${state.editingTask ? 'Edit to-do' : 'Add a house to-do'}</h3>
+      <label for="task-title">What needs doing?</label><input id="task-title" name="title" data-task-field="title" maxlength="160" required value="${escape(state.taskDraft.title)}" placeholder="e.g. Book the chimney sweep">
+      <label for="task-detail">Notes <span class="muted">(optional)</span></label><textarea id="task-detail" name="detail" data-task-field="detail" maxlength="500" rows="2" placeholder="Room, supplies, or who to call">${escape(state.taskDraft.detail)}</textarea>
+      <div class="task-form-actions"><button class="primary" type="submit">${state.editingTask ? 'Save changes' : 'Add to-do'}</button>${state.editingTask ? '<button type="button" class="text-button" data-action="cancel-task">Cancel</button>' : ''}</div>
+    </form><p class="small muted">Saved on this server, just for you. No deadlines, recurring schedules or reminders are configured.</p></section>
+    <article class="card house-note"><span class="note-icon">${icon('lock')}</span><h3>Just for the owner.</h3><p class="muted">Guests can see the published house guide, but not this checklist or your device controls.</p><button class="text-button" data-nav="guide">View shared guide ${icon('arrow')}</button></article></div>`;
+}
+function integrationsPage() {
+  return `<div class="page-intro"><span class="eyebrow">ROOM TO GROW</span><h2>A home that grows with you.</h2><p>Mock devices today. Your real house, when you're ready.</p></div><section class="card integration-card"><div class="integration-symbol">${icon('plug')}</div><div><span class="status-dot">Active provider</span><h2>Demo house</h2><p>Simulated devices, saved locally. Controls don't connect to any real equipment.</p><span class="tiny-badge">Local SQLite storage</span></div></section><div class="integration-grid"><article class="card"><span class="eyebrow">NEXT, WHEN YOU'RE READY</span><h3>Connect the real house</h3><p>Home Assistant, MQTT, or another system can replace the mock adapter without changing the dashboard. Setup is a code change, not a connection button yet.</p></article><article class="card"><span class="eyebrow">SELF-HOSTED BY DESIGN</span><h3>Stay close to home</h3><p>Run locally now. Later, use Docker on the homelab and reach it over your LAN or Tailscale. Follow the repository's deployment guide before opening network access.</p></article></div>`;
+}
+function render(focusTarget) {
+  // Full renders replace controls. Match stable data attributes so a keyboard
+  // user can continue operating the same control after a save (or an error).
+  const active = document.activeElement;
+  let restore = '';
+  if (document.querySelector('#app').contains(active) && active.matches('button,input,select')) {
+    const attributes = [...active.attributes].filter(attribute => attribute.name.startsWith('data-'));
+    if (attributes.length) restore = active.tagName.toLowerCase() + attributes.map(attribute => `[${attribute.name}="${CSS.escape(attribute.value)}"]`).join('');
+  }
+  const guest = state.view === 'guest';
+  if (!guest) history.replaceState({}, '', ownerLocation());
+  const nav = guest ? [['overview','book','Your stay'],['contacts','phone','Useful contacts']] : [['overview','grid','Overview'],['maintenance','tool','House to-dos'],['guide','book','House guide'],['integrations','plug','Connections']];
+  const title = guest ? 'The guest guide' : ({overview:'Home, sweet home',maintenance:'House to-dos',guide:'The house guide',integrations:'Connections'}[state.tab]);
+  document.title = `${title} · ${state.guide.name}`;
+  document.querySelector('#app').innerHTML = `<aside class="sidebar"><a href="/" class="brand" aria-label="Our house home"><span class="brand-icon">${icon('home')}</span><span>${escape(state.guide.name)}<small>A LITTLE PLACE FOR EVERYTHING</small></span></a><div class="workspace-label">${guest ? 'MAKE YOURSELF AT HOME' : 'YOUR SPACE'}</div><nav aria-label="Main navigation">${nav.map(([tab,name,label]) => `<button data-nav="${tab}" class="nav-item ${state.tab === tab ? 'active' : ''}" ${state.tab === tab ? 'aria-current="page"' : ''}>${icon(name)}${label}${state.tab === tab ? '<span class="nav-dot"></span>' : ''}</button>`).join('')}</nav><div class="sidebar-bottom"><div class="sidebar-note">${icon('leaf')}<p>${escape(state.guide.tagline)}</p></div>${guest ? `<button class="owner-profile" aria-label="Owner space — ${state.role === 'owner' ? 'Back to your dashboard' : 'Sign in'}" data-action="${state.role === 'owner' ? 'owner' : 'login'}"><span class="profile-avatar">${icon('lock')}</span><span><strong>Owner space</strong><small>${state.role === 'owner' ? 'Back to your dashboard' : 'A little more behind the door'}</small></span>${icon('arrow')}</button>` : `<div class="owner-profile"><span class="profile-avatar">H</span><span><strong>Homeowner</strong><small>House owner</small></span><button class="icon-button" data-action="logout" aria-label="Sign out">↪</button></div>`}</div></aside><main><header class="topbar"><div class="breadcrumb">${icon('home')}<span>${escape(state.guide.name)}</span><span class="slash">/</span><strong>${guest ? 'Guest guide' : 'Owner space'}</strong></div><div class="topbar-right"><span class="access-badge">${icon(guest ? 'book' : 'lock')}${guest ? 'Guest view' : 'Owner view'}</span>${!guest ? '<button class="view-button" data-action="guest">Guest view ↗</button>' : state.role === 'owner' ? '<button class="view-button" data-action="owner">Back to owner ↗</button>' : ''}</div></header><div class="page-content"><div class="page-heading"><div><p class="eyebrow">${guest ? 'THE DOOR IS OPEN' : 'IT\'S GOOD TO BE HOME'}</p><h1>${title}<span class="title-dot">.</span></h1></div><span class="date-label">${new Date().toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'})}</span></div>${!guest ? `<div class="demo-banner">${icon('info')} <span><strong>Room to imagine.</strong> You're trying mock devices. Nothing here controls the real house.</span><span class="demo-pill">DEMO HOME</span></div>` : ''}${guest ? guidePage(true) : state.tab === 'overview' ? overview() : state.tab === 'maintenance' ? maintenancePage() : state.tab === 'guide' ? guidePage(false) : integrationsPage()}<footer><span>${icon('home')} A little home for everything about the house.</span><span>Made for everyday living.</span></footer></div></main>`;
+  const heading = document.querySelector('main h1');
+  heading.id = 'main-heading';
+  heading.tabIndex = -1;
+  if (focusTarget) focusContent(focusTarget);
+  else if (restore) {
+    const replacement = document.querySelector(restore);
+    if (replacement && !replacement.disabled) {
+      replacement.focus({preventScroll:true});
+      replacement.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
+    else focusContent('#main-heading');
+  }
+}
+function focusContent(selector) {
+  const target = document.querySelector(selector);
+  if (!target) return;
+  target.tabIndex = -1;
+  target.focus();
+}
+function showLogin() {
+  document.querySelector('#login-error').textContent = '';
+  document.querySelector('#login-help').textContent = state.demo_password ? 'Local demo password: welcome-home' : 'Use the owner password configured on this server.';
+  document.querySelector('#password').removeAttribute('aria-invalid');
+  document.querySelector('#login-dialog').showModal();
+  document.querySelector('#password').focus();
+}
+async function runChange(work) {
+  if (state.busy) return;
+  state.busy = true;
+  document.querySelector('main')?.setAttribute('aria-busy','true');
+  try { await work(); render(); } catch(error) { toast(error.message,true); render(); }
+  finally { state.busy = false; }
+}
+document.addEventListener('click', async event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  if (button.dataset.editTask) {
+    const task = state.taskItems.find(item => item.id === button.dataset.editTask);
+    state.editingTask = task.id; state.taskDraft = {title:task.title, detail:task.detail}; render();
+    document.querySelector('#task-title').focus();
+  }
+  if (button.dataset.action === 'cancel-task') { resetTaskForm(); render(); }
+  if (button.dataset.deleteTask) {
+    const task = state.taskItems.find(item => item.id === button.dataset.deleteTask);
+    if (confirm(`Remove “${task.title}” from your house to-dos?`)) await runChange(async () => {
+      await api(`/maintenance/${task.id}`, 'DELETE', {});
+      if (state.editingTask === task.id) resetTaskForm();
+      await loadTasks(); toast('To-do removed');
+    });
+  }
+  if (button.dataset.nav) {
+    state.tab = button.dataset.nav; render(state.view === 'guest' && state.tab === 'contacts' ? '#guest-contacts' : '#main-heading');
+    if (state.view === 'guest' && state.tab === 'contacts') document.querySelector('.contacts-card').scrollIntoView({behavior:'smooth',block:'start'});
+    else window.scrollTo(0,0);
+  }
+  if (button.dataset.room !== undefined) { state.room = deviceRooms()[Number(button.dataset.room)]; render(); }
+  if (button.dataset.action === 'login') showLogin();
+  if (button.dataset.action === 'close-login') document.querySelector('#login-dialog').close();
+  if (['guest','owner'].includes(button.dataset.action)) {
+    state.view = button.dataset.action; state.tab = 'overview';
+    history.replaceState({},'',state.view === 'guest' ? '/guest' : '/owner'); render('#main-heading'); window.scrollTo(0,0);
+  }
+  if (button.dataset.action === 'logout') await runChange(async () => {
+    await api('/logout','POST',{}); Object.assign(state, await api('/session')); state.view = 'guest'; state.tab = 'overview'; state.devices=[]; state.tasks={}; state.taskItems=[]; resetTaskForm(); history.replaceState({},'','/guest'); toast('Signed out. You’re in the guest view.');
+  });
+  if (button.dataset.power) await runChange(async () => {
+    const device = state.devices.find(item => item.id === button.dataset.power);
+    const response = await api(`/devices/${device.id}`,'PATCH',{on:!device.on});
+    Object.assign(device,response.device); toast(`${device.name} ${device.on ? 'on' : 'off'} · demo updated`);
+  });
+  if (button.dataset.step) await runChange(async () => {
+    const device = state.devices.find(item => item.id === button.dataset.device);
+    const response = await api(`/devices/${device.id}`,'PATCH',{target:device.target + Number(button.dataset.step)});
+    Object.assign(device,response.device); toast(`Target set to ${device.target}° · demo updated`);
+  });
+  if (button.dataset.scene) await runChange(async () => {
+    const response = await api(`/scenes/${button.dataset.scene}`,'POST',{}); state.devices=response.devices;
+    toast(`${button.querySelector('strong').textContent} · demo scene applied`);
+  });
+});
+document.addEventListener('change', async event => {
+  const input = event.target;
+  if (input.dataset.setting) await runChange(async () => {
+    const device = state.devices.find(item => item.id === input.dataset.device);
+    const setting = input.dataset.setting;
+    const value = setting === 'brightness' ? Number(input.value) : input.value;
+    const response = await api(`/devices/${device.id}`,'PATCH',{[setting]:value}); Object.assign(device,response.device); toast(`${device.name} updated · demo saved`);
+  });
+  if (input.dataset.task) await runChange(async () => {
+    await api(`/maintenance/${input.dataset.task}`,'PATCH',{done:input.checked}); state.tasks[input.dataset.task]=input.checked; toast('House checklist saved');
+  });
+});
+document.addEventListener('input', event => {
+  if (event.target.dataset.taskField) state.taskDraft[event.target.dataset.taskField] = event.target.value;
+  if (event.target.dataset.setting !== 'brightness') return;
+  const reading = event.target.closest('.device-card').querySelector('.light-level');
+  reading.querySelector('strong').innerHTML = `${Number(event.target.value)}<span>%</span>`;
+  reading.querySelector(':scope > span').textContent = 'Release to save brightness';
+});
+document.addEventListener('submit', async event => {
+  if (event.target.id !== 'task-form') return;
+  event.preventDefault();
+  await runChange(async () => {
+    const editing = state.editingTask;
+    await api(editing ? `/maintenance/${editing}` : '/maintenance', editing ? 'PATCH' : 'POST', state.taskDraft);
+    resetTaskForm(); await loadTasks(); toast(editing ? 'To-do updated' : 'To-do added');
+  });
+});
+document.querySelector('#login-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const submit = event.target.querySelector('[type=submit]'); submit.disabled=true;
+  try {
+    const response = await api('/login','POST',{password:new FormData(event.target).get('password')}); Object.assign(state,response);
+    await loadOwner(); state.view='owner'; state.tab='overview'; restoreOwnerLocation(); document.querySelector('#login-dialog').close(); event.target.reset(); render('#main-heading'); toast('Welcome home.');
+  } catch(error) {
+    document.querySelector('#password').setAttribute('aria-invalid','true');
+    document.querySelector('#login-error').textContent=error.message;
+    document.querySelector('#password').focus();
+  }
+  finally { submit.disabled=false; }
+});
+async function init() {
+  try {
+    const [session,guide] = await Promise.all([api('/session'),api('/guide')]); Object.assign(state,session); state.guide=guide;
+    if (state.role === 'owner') { await loadOwner(); state.view=location.pathname === '/guest' ? 'guest' : 'owner'; restoreOwnerLocation(); }
+    const guideTarget = /^#guest-(pickup|wifi|rules|care|contacts)$/.test(location.hash) ? location.hash.slice(1) : '';
+    if (guideTarget) state.view = 'guest';
+    render();
+    if (guideTarget) {
+      history.replaceState({}, '', `/guest#${guideTarget}`);
+      document.getElementById(guideTarget)?.focus();
+    }
+    if (location.pathname === '/owner' && state.role !== 'owner') showLogin();
+  } catch(error) {
+    document.querySelector('#app').innerHTML='<main class="startup-error"><h1>The house is taking a moment.</h1><p>We couldn’t reach the server. Check the connection, then refresh to try again.</p><button class="primary">Try again</button></main>';
+    if (error.cause === 'invalid_house_guide') {
+      document.querySelector('.startup-error p').textContent = error.message;
+    }
+    document.querySelector('.startup-error button').addEventListener('click',()=>location.reload());
+  }
+}
+init();

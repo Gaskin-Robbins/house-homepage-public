@@ -1,0 +1,25 @@
+services:
+  house:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${PORT:-8765}:8765"
+    environment:
+      DEMO_MODE: "${DEMO_MODE:-false}"
+      DEMO_PUBLISH_IP: "${BIND_IP:-127.0.0.1}"
+      OWNER_PASSWORD: "${OWNER_PASSWORD:-}"
+      SESSION_SECRET: "${SESSION_SECRET:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      CONFIG_DIR: /house-config
+      CHECKOUT_CONFIG_DIR: /checkout-config
+    volumes:
+      - house-data:/data
+      - type: bind
+        source: ${CONFIG_DIR:-./config}
+        target: /house-config
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./config:/checkout-config:ro
+volumes:
+  house-data:

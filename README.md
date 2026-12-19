@@ -1,2 +1,195 @@
-# house-homepage-public
-Self-hosted house homepage with owner home-automation controls and a guest guide.
+# Our house
+
+A quiet, self-hosted place for everyday home controls and a welcoming guest guide. Six mock devices let you try the house before real hardware exists. No cloud account, external fonts, or build toolchain required.
+
+## Try it locally
+
+Requires **Python 3.10+** with `venv` and `pip`, and internet access on the first run to install dependencies. From the repository directory in a macOS/Linux terminal or Windows Git Bash:
+
+```sh
+./start.sh
+```
+
+Once the script prints the server URL, leave the terminal running and open **http://127.0.0.1:8765** for the guest guide. If the browser can't connect and the script has exited, check the error in the terminal. Click **Owner space**, or open **http://127.0.0.1:8765/owner**, and sign in with **`welcome-home`**. To use a different port, run `PORT=9000 ./start.sh` (substituting any port from 1 to 65535). Use **Guest view** to preview the published guide, or sign out to end owner access. Stop with Ctrl+C; start with the same command again. If Python reports a missing `venv` module on Debian/Ubuntu, install your distribution's `python3-venv` package first.
+
+The script creates `.venv`, installs pinned dependencies, and starts the Waitress server. You don't need to activate the virtual environment. The default demo binds **only to loopback** and refuses network binding. Device changes and checklist completion survive restarts in the ignored `data/` directory. The demo password and all sample house information are intentionally visible; don't use the demo as a deployed household system.
+
+To run the same demo in Docker from a fresh checkout (no `.env` or custom files needed), stop the local server and run:
+
+```sh
+DEMO_MODE=true docker compose up --build
+```
+
+Open **http://127.0.0.1:8765** and use the same demo sign-in. Keep the demo on loopback. Stop it with Ctrl+C; run `docker compose down` to remove the demo container.
+
+### Things to try
+
+- Switch lights on/off and adjust brightness; filter by room.
+- Dimming to 0% switches a light off; raising brightness switches it on. Power-on after 0% restores 100%. Off lights show their saved brightness for next time.
+- Change the AC target (60–85°F) and mode, or fan power/speed.
+- Apply Good morning, Cozy evening, or Heading out scenes.
+- Complete owner-only maintenance tasks and refresh to see them saved.
+- Add, edit, complete and remove your own house to-dos with optional notes. The three starting examples can be changed or removed; deletions stay deleted after restart. To-dos are private to the owner, without due dates or automatic recurring reminders.
+- Open the guest guide for upcoming trash pickup, house care, and contacts.
+- Sign out: guest sessions cannot read or change device/checklist APIs.
+
+Scenes are explicit presets, not schedules. Morning turns on indoor lights at 80%; evening turns on all lights at 45%; away turns all lights/fans off and sets climate to 78°F auto. Other scenes set climate to 72°F auto and turn the fan off. Temperature readings are fixed simulated values; changing a target doesn't simulate the physical room heating or cooling.
+
+## House details
+
+To customize the guide in this checkout, copy `config/house.example.json` to `config/house.json` and restart once to select the new file. Subsequent changes are picked up on refresh at **http://127.0.0.1:8765**. For a separate private folder, follow the workflow below instead. The guide is **guest-visible**: never put passwords, door codes, or private notes in it.
+
+- Set `name`, `tagline`, and `welcome` for your house. Set `timezone` to an IANA timezone, for example `America/New_York`.
+- In `pickup`, set `weekday` to a number from `0` (Monday) to `6` (Sunday); for example, Friday at 8 AM is `"weekday": 4, "time": "8:00 AM"`. Update `bins` and `instructions` too. Pickup is weekly in the house timezone and says Today for the whole collection day. Holidays, alternating recycling weeks, and live municipal schedules aren't implemented.
+- Add, remove, or replace entries in `contacts` and `maintenance` using the sample entries as templates. Use `title` and `text` for guest-facing maintenance notes; these are separate from the owner-only House to-dos checklist. Contacts require `name`, `role`, and `detail`. Omit `phone` or leave it empty for no call link; otherwise use a number like `"+1 (202) 555-0148"`.
+
+JSON uses double quotes for text and does not allow a comma after the last item. If the guide reports a configuration error, fix the indicated line or field, save, and select **Try again**.
+
+The guest guide also supports optional `wifi` (`network` text, which may be empty, and non-empty `instructions`), `house_rules` (a list of `title`/`text` entries), and `address` (text, which may be empty). These fields can be omitted from older guides; guests will see clear prompts to ask their host instead. Publish only a guest network name and connection instructions, **not a Wi-Fi password**: share credentials privately. Add a house address only if you intend everyone who can reach the guide to see it. Replace the sample house rules with your actual arrangements. Missing contact numbers and address details are explicitly marked so guests know to obtain and save them before arrival.
+
+Every supplied schedule, contact, and maintenance suggestion is a placeholder. Confirm them before relying on the guide. Set `demo_content` to `false` only after replacing the sample details. The guest guide is intentionally readable without a login by anyone who can reach this server. Owner access is password-protected on the server, not just hidden in navigation.
+
+## Keep household configuration private
+
+Keep one copy of the app code and a separate private folder or private repository for your household files and homelab overrides. Only the examples belong in this codebase. To start with a folder next to the app:
+
+```sh
+mkdir -p ../house-private
+cp config/house.example.json ../house-private/house.json
+cp config/devices.example.json ../house-private/devices.json
+CONFIG_DIR="$(cd ../house-private && pwd)" ./start.sh
+```
+
+For each file, the app looks first in `CONFIG_DIR`, then in the app checkout's `config/`, then uses its bundled example. A private directory may contain only one of the two files. An invalid file is reported rather than silently replaced by an example. Restart to select a newly added or removed file, or after changing the device inventory; edits to the selected house guide need only a refresh.
+
+With Docker Compose, set `CONFIG_DIR` in your ignored `.env` to the **absolute host path** of the private folder. Compose mounts both the private folder and the checkout's `config/` read-only, so a missing private file still falls back to the checkout and then to the examples bundled in the image. Keep any additional homelab files in the private checkout and use them from your deployment tooling, not the app codebase. Keep `.env`, passwords, and session secrets out of both repositories.
+
+### Replace the local owner password
+
+Stop the server with Ctrl+C. In the repository directory, run the following in Bash (run `bash` first if you use another shell). It prompts without echoing your password or putting it in shell history:
+
+```bash
+(
+  IFS= read -r -s -p 'New owner password: ' OWNER_PASSWORD
+  printf '\n'
+  [ -n "$OWNER_PASSWORD" ] || { echo 'Enter a non-empty password.'; exit 1; }
+  export OWNER_PASSWORD
+  ./start.sh
+)
+```
+
+Choose a unique password, then sign out or open a private browser window and sign in at **http://127.0.0.1:8765/owner** to test it. Repeat the command at each restart: plain `./start.sh` without `OWNER_PASSWORD` restores the demo password, and the shell runner does not read `.env`. This is still the loopback-only demo with mock devices. Changing the password does not invalidate existing browser sessions; to revoke them on a local demo using the automatic session key, stop the server and remove `data/session.key` before restarting. Never put the password in `config/house.json`.
+
+## Later: homelab / LAN / Tailscale
+
+Do this **after** trying the local demo. Docker Engine with Compose is the easiest reproducible deployment:
+
+1. Copy `.env.example` to `.env` and keep `DEMO_MODE=false`. Set a unique `OWNER_PASSWORD` (at least 12 characters, not the demo password) and generate `SESSION_SECRET` with `openssl rand -hex 32`. Keep this secret stable across restarts. If either value contains a dollar sign, single-quote the whole value (for example, `OWNER_PASSWORD='example-with-$dollar'`); Compose interpolates unquoted `$VAR` references. Compose loads `.env` automatically; keep it private and never commit it.
+2. Set `CONFIG_DIR` to your private folder as described above. Keep `BIND_IP=127.0.0.1` (and optionally change `PORT` in `.env`, default `8765`). Run `docker compose up --build -d` and test on the host at `http://127.0.0.1:8765`. Containers run as an unprivileged user, restart automatically, and keep state in the `house-data` volume. Edit the mounted `house.json` and refresh without rebuilding, including after atomic editor saves. The container user (UID 10001) needs the directory to be searchable and both JSON files to be readable (normally modes 755 and 644 from git).
+3. Before signing in from another device, use one of the HTTPS paths below. For either path, leave `BIND_IP=127.0.0.1`, set `COOKIE_SECURE=true` in `.env`, and apply it with `docker compose up -d`. Leave it false only for HTTP loopback testing. Some browsers treat `http://127.0.0.1` specially and accept Secure cookies there, so a working loopback sign-in does not mean LAN HTTP sign-in will work. Never send the owner password over plain LAN HTTP or expose the service directly to the public internet.
+
+**LAN HTTPS:** Run Caddy on the same host as Docker. Example Caddyfile:
+
+```caddyfile
+house.home.arpa {
+    tls internal
+    reverse_proxy 127.0.0.1:8765
+}
+```
+
+Point `house.home.arpa` at the host's LAN IP in local DNS (or in each client's hosts file). Install Caddy's local CA root certificate as a trusted certificate on each LAN device, then open `https://house.home.arpa`. Keep the proxy reachable only from your LAN.
+
+**Tailscale Serve:** On a host already joined to your tailnet, run `tailscale serve --bg http://127.0.0.1:8765` and open the private HTTPS URL it prints. You may need to enable HTTPS for your tailnet. Restrict access with Tailscale policies; don't use Tailscale Funnel. If you set `PORT=8080`, run `tailscale serve --bg http://127.0.0.1:8080` instead (or use `127.0.0.1:8080` in the Caddyfile above).
+
+For non-Docker deployment, set `DEMO_MODE=false`, `OWNER_PASSWORD`, `SESSION_SECRET`, and optionally `CONFIG_DIR`, `PORT` (default 8765), and `DATA_DIR`, then run `./start.sh` under your service manager. Keep the default loopback `HOST` and use the same HTTPS proxy/Serve approach above. The shell runner does **not** read `.env`; export those variables first. Network mode fails closed if credentials are missing. Non-demo mode still uses **mock devices**; it disables the demo password, not the mock adapter. Network access and homelab/Tailscale routing need verification on the actual host after the move.
+
+### Backups and operations
+
+**Upgrade:** Back up first. From the checkout, run `git pull && docker compose up --build -d`. Compose names the volume `<project>_house-data`, using the checkout directory name by default. Renaming the directory without setting `COMPOSE_PROJECT_NAME` attaches a new empty volume. If you move or rename an existing checkout on the same host, set `COMPOSE_PROJECT_NAME` in `.env` to the existing project's name before starting it. `docker compose down` keeps the volume; `docker compose down -v` deletes it.
+
+**Back up:** Run from the checkout. Set `active_config_dir` to the host directory named by your Compose `CONFIG_DIR`, or leave it as `./config` if unset. For each JSON file, the backup copies the private override if present, otherwise the checkout override if present. This stops the app before reading SQLite, saves the volume and deployment files outside the checkout, and attempts to restart the app even if the backup fails. Only use the backup if the commands succeed. Keep it private: it contains `.env` credentials.
+
+```sh
+backup_dir="$HOME/house-backup-$(date +%Y%m%d-%H%M%S)"
+active_config_dir=./config
+(
+  set -eu
+  umask 077
+  mkdir "$backup_dir"
+  docker compose stop house
+  trap 'docker compose start house' EXIT
+  cp .env "$backup_dir/"
+  for file in house.json devices.json; do
+    if [ -f "$active_config_dir/$file" ]; then
+      cp "$active_config_dir/$file" "$backup_dir/"
+    elif [ -f "./config/$file" ]; then
+      cp "./config/$file" "$backup_dir/"
+    fi
+  done
+  docker compose run --rm --no-deps -T --user 0:0 --entrypoint tar house \
+    --numeric-owner -czf - -C /data . > "$backup_dir/house-data.tar.gz"
+)
+```
+
+**Restore:** Use a fresh checkout with an empty Compose volume. Replace the backup path below with the directory from the backup step and set `active_config_dir` to match the restored `.env` (update `CONFIG_DIR` there if the host path changed). Both backed-up overrides are restored into that directory, even if one originally came from the checkout. The restored JSON files are owner-only. The ownership command assumes a native Linux Docker Engine without UID remapping; on other Docker setups, use the equivalent host ownership or file-sharing permissions for the container user. On Linux, editing or backing up those files afterward requires access as their owner or an administrator. Volume extraction preserves numeric ownership and permissions and refuses to overwrite a non-empty volume.
+
+```sh
+backup_dir="$HOME/house-backup-YYYYMMDD-HHMMSS"
+active_config_dir=./config
+(
+  set -eu
+  umask 077
+  cp "$backup_dir/.env" .env
+  chmod 600 .env
+  mkdir -p -m 755 "$active_config_dir"
+  for file in house.json devices.json; do
+    if [ -f "$backup_dir/$file" ]; then
+      cp "$backup_dir/$file" "$active_config_dir/$file"
+      chmod 600 "$active_config_dir/$file"
+      sudo chown 10001 "$active_config_dir/$file"
+    fi
+  done
+  docker compose run --build --rm --no-deps -T --user 0:0 --entrypoint sh house -ec '
+    if [ -n "$(ls -A /data)" ]; then
+      echo "Restore requires an empty house-data volume." >&2
+      exit 1
+    fi
+    exec tar --numeric-owner -xzpf - -C /data
+  ' < "$backup_dir/house-data.tar.gz"
+  docker compose up -d
+)
+```
+
+For a non-Docker deployment, stop the service before backing up the data directory, deployment environment secrets, and your custom configuration files.
+
+Changing the session secret invalidates all owner sessions. Sessions expire after 12 hours. `/healthz` is available for local monitoring. Login attempts are globally limited to 10 per minute per process, so this small single-owner app should run as one process; a burst of incorrect guest attempts can temporarily delay owner sign-in. Owner passwords are hashed in process memory. Cookies are signed, HTTP-only, SameSite Strict; all writes require a session-bound CSRF token. Guest preview does not sign out the owner. Sign-out clears the current browser's cookie; it is not server-side revocation of a copied/stolen cookie. If a cookie is compromised, rotate `SESSION_SECRET` and restart the service.
+
+## Customize the mock devices
+
+To try the controls with your own device names and rooms, copy the example from the repository directory:
+
+```sh
+cp config/devices.example.json config/devices.json
+```
+
+Edit `config/devices.json` to add, remove, reorder, or rename devices. Each entry needs a unique `id` (lowercase letters, digits, and hyphens, for example `hall-lamp`), a display `name`, a `room`, and a `kind` of `light`, `climate`, or `fan`. Use the room name `Outside` for lights the Good morning scene should leave off. Keep the same ID and kind when renaming or moving a device to keep its saved settings.
+
+Unlike the guest guide, the device list is read at startup. Save the file, stop the server with Ctrl+C, then restart it as before and refresh **Owner space**. If startup reports a device configuration error, fix the indicated entry and restart again. Remove `config/devices.json` to go back to the default inventory. Back up your custom file if you want to keep it. These devices are still simulated; no hardware credentials or addresses go in this file.
+
+## Real integrations later
+
+`devices.py` defines the small `DeviceAdapter` protocol: `list_devices`, `update`, and `scene`. Implement it for Home Assistant, MQTT, or the eventual device platform and inject it where `MockDevices` is constructed in `app.py`. Keep credentials server-side. Return the same device shape (stable ID, room, kind, power and kind-specific settings) to keep the dashboard unchanged. Add timeouts, offline status, and integration-specific validation before attaching hardware. The current adapter persists simulated state to SQLite and makes scene updates in a transaction. No integrations connect to the real world today.
+
+### Development and checks
+
+After the first startup installs dependencies:
+
+```sh
+.venv/bin/python -m unittest discover -s tests -v
+# Optional JavaScript syntax check, requires Node:
+node --check static/app.js
+```
+
+On Windows Git Bash, replace `.venv/bin/python` with `.venv/Scripts/python.exe`.
+
+Tests cover guest/owner permissions, login/CSRF/logout, input validation, persistence across app instances, scene behavior, rate limiting, and production configuration. GitHub Actions repeats tests and JavaScript syntax checks and checks for private config files, likely personal details, and secrets. Pattern checks do not detect all personal information (including arbitrary names); review diffs before committing and use a GitHub noreply email for public commits. The UI uses plain HTML/CSS/JavaScript; Flask serves a same-origin JSON API through Waitress. No pre-commit hooks are configured.
