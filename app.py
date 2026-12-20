@@ -32,6 +32,7 @@ from todos import calendar_text, parse_due_date, roll_due_date, valid_recurrence
 ROOT = Path(__file__).parent
 DEFAULT_PORT = 8765
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+HOST_DOT_TRANSLATION = str.maketrans("\u3002\uff0e\uff61", "...")
 GUIDE_SOURCE_LIMIT = 256 * 1024
 # Each source byte may take up to six bytes when JSON-escaped, plus the wrapper and base token.
 GUIDE_REQUEST_LIMIT = GUIDE_SOURCE_LIMIT * 6 + 256
@@ -77,7 +78,7 @@ def parse_ipv4_number(part):
 
 
 def valid_ipv4_or_domain(hostname):
-    parts = unquote(hostname).removesuffix(".").split(".")
+    parts = unquote(hostname).translate(HOST_DOT_TRANSLATION).removesuffix(".").split(".")
     if parse_ipv4_number(parts[-1]) is None and not re.fullmatch(r"[0-9]+", parts[-1]):
         return True
     if len(parts) > 4:
@@ -113,7 +114,7 @@ def guest_url_to_uri(value):
     if not host.isascii():
         host = ".".join(
             label if label.isascii() else "xn--" + unicodedata.normalize("NFC", label).lower().encode("punycode").decode("ascii")
-            for label in host.split(".")
+            for label in host.translate(HOST_DOT_TRANSLATION).split(".")
         )
         value = parts._replace(netloc=f"{host}{separator}{port}").geturl()
     return iri_to_uri(value)

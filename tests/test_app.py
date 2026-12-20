@@ -238,6 +238,7 @@ class HouseTests(unittest.TestCase):
             ('https://例え.example.org:8443/雪%2Fguest?q=café&lang=日本#入口',
              'https://xn--r8jz45g.example.org:8443/%E9%9B%AA%2Fguest?q=caf%C3%A9&lang=%E6%97%A5%E6%9C%AC#%E5%85%A5%E5%8F%A3'),
             ('https://straße.example/guest', 'https://xn--strae-oqa.example/guest'),
+            ('https://例え。テスト．example｡org/guest', 'https://xn--r8jz45g.xn--zckzah.example.org/guest'),
         ):
             with self.subTest(override=override):
                 if override:
@@ -261,6 +262,7 @@ class HouseTests(unittest.TestCase):
         for hostname, expected_status in (
             (f'{example_prefix}1.256.', 503),
             (f'{example_prefix}001.080', 503),
+            (f'{example_prefix}1。256', 503),
             ('0x100.1', 503),
             ('example.0x10', 503),
             ('1.2.3.4.5', 503),
