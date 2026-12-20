@@ -227,6 +227,8 @@ class HomeAssistantAdapter:
                     return json.load(response)
         except HTTPError as error:
             error.close()
+            if data is None and path.startswith("states/") and error.code == 404:
+                raise DeviceBackendError("This entity was not found in Home Assistant. Check its mapping.") from None
             if data is not None and error.code in (400, 404, 422):
                 raise DeviceBackendError("Home Assistant rejected this command.") from None
             raise DeviceBackendError("Could not connect to Home Assistant. Check its URL and access token.") from None
@@ -346,5 +348,7 @@ class HomeAssistantAdapter:
     def scene(self, name):
         if name not in self._scenes:
             raise ValueError("This scene is not configured in Home Assistant.")
-        self._service(self._scenes[name], "turn_on")
+        entity = self._scenes[name]
+        self._state(entity)
+        self._service(entity, "turn_on")
         return self.list_devices()

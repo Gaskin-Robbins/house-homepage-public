@@ -28,6 +28,7 @@ STATES = {
     'fan.ceiling': {'state': 'on', 'attributes': {'percentage': 66, 'supported_features': 1}},
     'switch.plug': {'state': 'off', 'attributes': {}},
     'light.unlisted': {'state': 'on', 'attributes': {}},
+    'scene.example_away': {'state': 'unknown', 'attributes': {}},
 }
 
 
@@ -62,7 +63,10 @@ class HomeAssistantTests(unittest.TestCase):
         elif endpoint == 'config':
             data = {'unit_system': {'temperature': '°C'}}
         else:
-            data = STATES[endpoint.removeprefix('states/')]
+            try:
+                data = STATES[endpoint.removeprefix('states/')]
+            except KeyError:
+                raise HTTPError(request.full_url, 404, 'Not found', {}, io.BytesIO(b'{}')) from None
         return io.BytesIO(json.dumps(data).encode())
 
     def mutate(self, path, data, method='post'):
@@ -166,6 +170,15 @@ class HomeAssistantTests(unittest.TestCase):
         self.open.side_effect = None
         self.open.return_value = io.BytesIO(b'not-json')
         self.assertEqual(self.client.get('/api/devices').json['health'], 'unreachable')
+
+    def test_scene_deleted_from_ha_is_reported_without_sending_a_service_call(self):
+        self.login()
+        with mock.patch.dict(STATES):
+            del STATES['scene.example_away']
+            result = self.mutate('/api/scenes/away', {})
+        self.assertEqual(result.status_code, 503)
+        self.assertIn('not found in Home Assistant', result.json['error'])
+        self.assertEqual(self.calls, [])
 
     def test_partial_configuration_keeps_mock_inventory_and_never_contacts_ha(self):
         for setting in ('HA_URL', 'HA_TOKEN'):
