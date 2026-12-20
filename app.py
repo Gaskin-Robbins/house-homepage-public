@@ -16,11 +16,12 @@ from functools import wraps
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from flask import Flask, jsonify, request, send_from_directory, session
+from flask import Flask, Response, jsonify, request, send_from_directory, session
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from devices import MockDevices, load_device_inventory
+from todos import calendar_text, parse_due_date, roll_due_date, valid_recurrence
 
 ROOT = Path(__file__).parent
 DEFAULT_PORT = 8765
@@ -59,7 +60,7 @@ def resolve_port(value=None):
     return port
 
 
-def parse_house_guide(source):
+def parse_house_source(source):
     class GuideObject(dict):
         def __init__(self, pairs):
             super().__init__()
@@ -70,11 +71,15 @@ def parse_house_guide(source):
                 self[field] = value
 
     try:
-        house = json.loads(source, object_pairs_hook=GuideObject)
+        return json.loads(source, object_pairs_hook=GuideObject)
     except json.JSONDecodeError as error:
         raise ValueError(f"Invalid JSON at line {error.lineno}, column {error.colno}.") from error
     except (ValueError, RecursionError) as error:
         raise ValueError("JSON contains a value that is too large or deeply nested.") from error
+
+
+def parse_house_guide(source):
+    house = parse_house_source(source)
 
     def check_object(obj, path, strings, other=(), optional=()):
         if not isinstance(obj, dict):
@@ -227,7 +232,8 @@ def create_app(config=None):
             id INTEGER PRIMARY KEY, saved_at TEXT NOT NULL, name TEXT NOT NULL,
             source TEXT NOT NULL, previous_source TEXT NOT NULL
         )""")
-        if "title" not in {column[1] for column in db.execute("PRAGMA table_info(tasks)")}:
+        columns = {column[1] for column in db.execute("PRAGMA table_info(tasks)")}
+        if "title" not in columns:
             db.execute("ALTER TABLE tasks ADD COLUMN title TEXT NOT NULL DEFAULT ''")
             db.execute("ALTER TABLE tasks ADD COLUMN detail TEXT NOT NULL DEFAULT ''")
             for task_id, title, detail in (
@@ -237,6 +243,10 @@ def create_app(config=None):
             ):
                 db.execute("INSERT OR IGNORE INTO tasks (id, done) VALUES (?, 0)", (task_id,))
                 db.execute("UPDATE tasks SET title = ?, detail = ? WHERE id = ?", (title, detail, task_id))
+        for field, kind in (("due_date", "TEXT"), ("repeat_mode", "TEXT"), ("repeat_interval", "INTEGER"),
+                            ("repeat_unit", "TEXT"), ("last_completed", "TEXT"), ("repeat_anchor", "INTEGER")):
+            if field not in columns:
+                db.execute(f"ALTER TABLE tasks ADD COLUMN {field} {kind}")
     attempts = []
     attempts_lock = threading.Lock()
 
@@ -458,16 +468,47 @@ def create_app(config=None):
         except ValueError as error:
             return jsonify(error=str(error)), 400
 
+    def house_today():
+        zone = utc_timezone.utc
+        try:
+            with guide_lock:
+                source = read_house_source(app.config["HOUSE_CONFIG"])
+            house = parse_house_source(source)
+            name = house.get("timezone") if isinstance(house, dict) else None
+            if isinstance(name, str):
+                zone = ZoneInfo(name)
+        except (ValueError, ZoneInfoNotFoundError):
+            pass
+        return datetime.now(zone).date()
+
+    def task_rows(db):
+        db.row_factory = sqlite3.Row
+        return [dict(row) for row in db.execute(
+            "SELECT id, done, title, detail, due_date, repeat_mode, repeat_interval, repeat_unit, last_completed "
+            "FROM tasks ORDER BY rowid")]
+
     @app.get("/api/maintenance")
     @owner_only
     def maintenance():
         with sqlite3.connect(database) as db:
-            items = [dict(id=key, done=bool(done), title=title, detail=detail)
-                     for key, done, title, detail in db.execute("SELECT id, done, title, detail FROM tasks ORDER BY rowid")]
-            return jsonify(tasks={item["id"]: item["done"] for item in items}, items=items)
+            items = task_rows(db)
+        for item in items:
+            item["done"] = bool(item["done"])
+        return jsonify(tasks={item["id"]: item["done"] for item in items}, items=items, today=house_today().isoformat())
+
+    @app.get("/api/maintenance.ics")
+    @owner_only
+    def maintenance_calendar():
+        with sqlite3.connect(database) as db:
+            content = calendar_text(task_rows(db), datetime.now(utc_timezone.utc))
+        if content is None:
+            return "", 204
+        return Response(content, content_type="text/calendar; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="house-to-dos.ics"'})
 
     def valid_task(body, creating=False):
-        if not isinstance(body, dict) or not body or set(body) - {"title", "detail", "done"}:
+        fields = {"title", "detail", "done", "due_date", "repeat_mode", "repeat_interval", "repeat_unit"}
+        if not isinstance(body, dict) or not body or set(body) - fields:
             return False
         if creating and "title" not in body:
             return False
@@ -476,32 +517,70 @@ def create_app(config=None):
         for field, limit in (("title", 160), ("detail", 500)):
             if field in body and (not isinstance(body[field], str) or len(body[field]) > limit):
                 return False
-        return "title" not in body or bool(body["title"].strip())
+        if "title" in body and not body["title"].strip():
+            return False
+        try:
+            parse_due_date(body.get("due_date"))
+        except ValueError:
+            return False
+        return True
+
+    task_error = "Use a valid title, notes, due date (YYYY-MM-DD), or repeat schedule (1–365 days, weeks, or months). Fixed repeats need a due date."
+
+    def save_task(body, task_id=None):
+        if not valid_task(body, creating=task_id is None):
+            return jsonify(error=task_error), 400
+        today = house_today() if body.get("done") is True else None
+        with sqlite3.connect(database) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN IMMEDIATE")
+            if task_id is None:
+                current = dict(title="", detail="", done=False, due_date=None, repeat_mode=None,
+                               repeat_interval=None, repeat_unit=None, last_completed=None, repeat_anchor=None)
+            else:
+                row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+                if row is None:
+                    return jsonify(error="Task not found."), 404
+                current = dict(row)
+                del current["id"]
+            changes = dict(body)
+            for field in ("title", "detail"):
+                if field in changes:
+                    changes[field] = changes[field].strip()
+            task = current | changes
+            if not valid_recurrence(task):
+                return jsonify(error=task_error), 400
+            if task["repeat_mode"] == "fixed":
+                if current["due_date"] != task["due_date"] or current["repeat_mode"] != "fixed":
+                    task["repeat_anchor"] = parse_due_date(task["due_date"]).day
+            else:
+                task["repeat_anchor"] = None
+            if task["repeat_mode"] and (changes.get("done") is True or current["done"]):
+                if changes.get("done") is True:
+                    try:
+                        task["due_date"] = roll_due_date(task, today).isoformat()
+                    except (OverflowError, ValueError):
+                        return jsonify(error="The next due date is outside the supported calendar."), 400
+                    task["last_completed"] = today.isoformat()
+                task["done"] = False
+            if task_id is None:
+                task_id = secrets.token_urlsafe(12)
+                db.execute(f"INSERT INTO tasks (id, {', '.join(task)}) VALUES ({', '.join('?' for _ in range(len(task) + 1))})",
+                           (task_id, *task.values()))
+                return jsonify(id=task_id), 201
+            db.execute(f"UPDATE tasks SET {', '.join(field + ' = ?' for field in task)} WHERE id = ?",
+                       (*task.values(), task_id))
+        return jsonify(ok=True), 200
 
     @app.post("/api/maintenance")
     @owner_only
     def add_task():
-        body = request.get_json()
-        if not valid_task(body, creating=True):
-            return jsonify(error="Use a title of 1–160 characters and notes of at most 500 characters."), 400
-        task_id = secrets.token_urlsafe(12)
-        with sqlite3.connect(database) as db:
-            db.execute("INSERT INTO tasks (id, done, title, detail) VALUES (?, ?, ?, ?)",
-                       (task_id, body.get("done", False), body["title"].strip(), body.get("detail", "").strip()))
-        return jsonify(id=task_id), 201
+        return save_task(request.get_json())
 
     @app.patch("/api/maintenance/<task_id>")
     @owner_only
     def update_task(task_id):
-        body = request.get_json()
-        if not valid_task(body):
-            return jsonify(error="Use a valid completion status, title (1–160 characters) or notes (up to 500 characters)."), 400
-        with sqlite3.connect(database) as db:
-            fields = list(body)
-            values = [value.strip() if isinstance(value, str) else value for value in body.values()]
-            changed = db.execute(f"UPDATE tasks SET {', '.join(field + ' = ?' for field in fields)} WHERE id = ?",
-                                 (*values, task_id)).rowcount
-        return (jsonify(ok=True), 200) if changed else (jsonify(error="Task not found."), 404)
+        return save_task(request.get_json(), task_id)
 
     @app.delete("/api/maintenance/<task_id>")
     @owner_only

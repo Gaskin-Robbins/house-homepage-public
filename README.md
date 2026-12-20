@@ -29,7 +29,9 @@ Open **http://127.0.0.1:8765** and use the same demo sign-in. Keep the demo on l
 - Change the AC target (60–85°F) and mode, or fan power/speed.
 - Apply Good morning, Cozy evening, or Heading out scenes.
 - Complete owner-only maintenance tasks and refresh to see them saved.
-- Add, edit, complete and remove your own house to-dos with optional notes. The three starting examples can be changed or removed; deletions stay deleted after restart. To-dos are private to the owner, without due dates or automatic recurring reminders.
+- Add, edit, complete and remove your own house to-dos with optional notes and due dates. Due soon covers today and the next seven days in the house timezone. The three starting examples can be changed or removed; deletions stay deleted after restart.
+- Repeat to-dos every 1–365 days, weeks, or months. A fixed schedule starts at the due date and skips missed dates when completed late; an after-completion schedule counts from the day you complete it. Monthly repeats use the last day of shorter months if needed. The checklist records the last completion and advances the due date without marking the to-do done. No automatic reminders are sent.
+- While signed in as the owner, use **Download due to-dos (.ics)** when there are incomplete, dated tasks to import a snapshot into a calendar. The download requires the owner session and is not a public or subscribable calendar URL.
 - Open the guest guide for upcoming trash pickup, house care, and contacts.
 - In the owner workspace, open **House guide** to edit the guide JSON, see a live guest preview, and publish when it validates.
 - Sign out: guest sessions cannot read or change device/checklist APIs.
