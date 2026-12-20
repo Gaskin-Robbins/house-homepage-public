@@ -26,6 +26,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.urls import iri_to_uri
 
 from devices import DeviceAdapter, DeviceBackendError, HomeAssistantAdapter, MockDevices, load_device_inventory
+from inventory import init_inventory_db, register_inventory_routes
 from systems import init_systems_db, register_systems_routes
 from todos import calendar_text, parse_due_date, roll_due_date, valid_recurrence
 
@@ -307,6 +308,20 @@ def create_app(config=None):
     else:
         adapter = MockDevices(database, inventory)
     app.extensions["devices"] = adapter
+
+    def house_today():
+        zone = utc_timezone.utc
+        try:
+            with guide_lock:
+                source = read_house_source(app.config["HOUSE_CONFIG"])
+            house = parse_house_source(source)
+            name = house.get("timezone") if isinstance(house, dict) else None
+            if isinstance(name, str):
+                zone = ZoneInfo(name)
+        except (ValueError, ZoneInfoNotFoundError):
+            pass
+        return datetime.now(zone).date()
+
     with sqlite3.connect(database) as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, done INTEGER NOT NULL)")
@@ -332,26 +347,33 @@ def create_app(config=None):
         if "system_id" not in columns:
             db.execute("ALTER TABLE tasks ADD COLUMN system_id TEXT NOT NULL DEFAULT ''")
         init_systems_db(db)
+        init_inventory_db(db, house_today)
     attempts = []
     attempts_lock = threading.Lock()
+
+    def owner_required():
+        return jsonify(error="Owner sign-in required."), 401
 
     def owner_only(func):
         @wraps(func)
         def wrapped(*args, **kwargs):
             if session.get("role") != "owner":
-                return jsonify(error="Owner sign-in required."), 401
+                return owner_required()
             return func(*args, **kwargs)
         return wrapped
 
     register_systems_routes(app, database, owner_only)
+    register_inventory_routes(app, database, owner_only, house_today)
 
     @app.before_request
     def protect_changes():
+        if request.blueprint == "inventory" and session.get("role") != "owner":
+            return owner_required()
         if request.method in {"POST", "PATCH", "DELETE", "PUT"}:
             token = request.headers.get("X-CSRF-Token", "")
             if not token or not hmac.compare_digest(token, session.get("csrf", "")):
                 return jsonify(error="Session expired. Refresh the page and try again."), 403
-            if not request.is_json:
+            if request.endpoint != "inventory.upload_attachment" and not request.is_json:
                 return jsonify(error="Expected a JSON request."), 415
 
     @app.after_request
@@ -580,19 +602,6 @@ def create_app(config=None):
             return jsonify(error=str(error)), 400
         except DeviceBackendError as error:
             return jsonify(error=str(error), code="device_backend_error"), 503
-
-    def house_today():
-        zone = utc_timezone.utc
-        try:
-            with guide_lock:
-                source = read_house_source(app.config["HOUSE_CONFIG"])
-            house = parse_house_source(source)
-            name = house.get("timezone") if isinstance(house, dict) else None
-            if isinstance(name, str):
-                zone = ZoneInfo(name)
-        except (ValueError, ZoneInfoNotFoundError):
-            pass
-        return datetime.now(zone).date()
 
     def task_rows(db):
         db.row_factory = sqlite3.Row
