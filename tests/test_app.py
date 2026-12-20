@@ -149,6 +149,7 @@ class HouseTests(unittest.TestCase):
             ({'guest_url': 'https://example.org@example.org/guest'}, 'guest_url'),
             ({'guest_url': 'https://example.org:invalid/guest'}, 'guest_url'),
             ({'guest_url': 'http://999.0.0.1/guest'}, 'guest_url'),
+            ({'guest_url': 'http://[v1.example]/guest'}, 'guest_url'),
             ({'guest_url': 'https://example.org/' + 'a' * 500}, 'guest_url'),
         ):
             with self.subTest(field=field, override=override):
@@ -233,6 +234,7 @@ class HouseTests(unittest.TestCase):
             ('http://127.0.0.1:8765/guest', 'http://127.0.0.1:8765/guest'),
             ('http://127.0.001.010/guest', 'http://127.0.001.010/guest'),
             ('http://127.1/guest', 'http://127.1/guest'),
+            ('http://[::ffff:192.0.2.10]:8765/guest', 'http://[::ffff:192.0.2.10]:8765/guest'),
             ('https://例え.example.org:8443/雪%2Fguest?q=café&lang=日本#入口',
              'https://xn--r8jz45g.example.org:8443/%E9%9B%AA%2Fguest?q=caf%C3%A9&lang=%E6%97%A5%E6%9C%AC#%E5%85%A5%E5%8F%A3'),
             ('https://straße.example/guest', 'https://xn--strae-oqa.example/guest'),

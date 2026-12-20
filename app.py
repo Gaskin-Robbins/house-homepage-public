@@ -1,6 +1,7 @@
 """Local-first house homepage. Served by Waitress, not Flask's dev server."""
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -92,9 +93,14 @@ def valid_guest_url(value):
     try:
         parsed = urlsplit(value)
         hostname = parsed.hostname
-        return (len(value.encode("utf-8")) <= 500 and parsed.scheme in {"http", "https"}
-                and bool(hostname) and parsed.username is None
-                and (parsed.port is None or parsed.port > 0) and valid_ipv4_or_domain(hostname))
+        if (len(value.encode("utf-8")) > 500 or parsed.scheme not in {"http", "https"}
+                or not hostname or parsed.username is not None
+                or (parsed.port is not None and parsed.port <= 0)):
+            return False
+        if parsed.netloc.startswith("["):
+            ipaddress.IPv6Address(hostname)
+            return True
+        return valid_ipv4_or_domain(hostname)
     except ValueError:
         return False
 
