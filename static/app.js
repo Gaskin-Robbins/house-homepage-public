@@ -22,7 +22,7 @@ const icons = {
 const icon = (name, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.home}</svg>`;
 const escape = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const state = {role:'guest', view:'guest', tab:'overview', room:'', devices:[], tasks:{}, guide:null, csrf:'', demo:true, busy:false};
-Object.assign(state, {taskItems:[], editingTask:null, taskDraft:{title:'', detail:''}});
+Object.assign(state, {taskItems:[], editingTask:null, taskDraft:{title:'', detail:''}, guideEditor:null});
 function resetTaskForm() {
   state.editingTask = null; state.taskDraft = {title:'', detail:''};
 }
@@ -43,7 +43,7 @@ async function api(path, method = 'GET', body) {
   const result = await response.json();
   if (!response.ok) {
     if (response.status === 401 && path !== '/login') {
-      state.role = 'guest'; state.view = 'guest'; state.devices = []; state.tasks = {}; state.taskItems = []; resetTaskForm(); render();
+      state.role = 'guest'; state.view = 'guest'; state.devices = []; state.tasks = {}; state.taskItems = []; state.guideEditor = null; resetTaskForm(); render();
     }
     throw new Error(result.error || 'Something went wrong. Please try again.', {cause: result.code});
   }
@@ -64,14 +64,14 @@ function ownerLocation() {
   const room = state.room ? `?room=${encodeURIComponent(state.room)}` : '';
   return `/owner#${state.tab}${room}`;
 }
-function pickupCard(compact = false) {
-  const pickup = state.guide.pickup;
+function pickupCard(compact = false, guide = state.guide) {
+  const pickup = guide.pickup;
   const date = new Date(`${pickup.date}T12:00:00`);
   const day = date.toLocaleDateString('en-US',{weekday:'long'});
-  return `<article class="card pickup-card ${compact ? 'compact' : ''}"><div class="section-label">${icon('trash')} NEXT PICKUP <span class="tiny-badge">${state.guide.demo_content ? 'Example schedule' : 'Weekly schedule'}</span></div><div class="pickup-main"><div><h3>${pickup.days_away === 0 ? 'Today' : pickup.days_away === 1 ? 'Tomorrow' : day}</h3><p>${escape(pickup.bins)} <span class="dot-separator">·</span> ${escape(pickup.time)}</p></div><div class="calendar"><span>${date.toLocaleDateString('en-US',{month:'short'})}</span><strong>${date.getDate()}</strong></div></div>${!compact ? `<p class="muted small">${escape(pickup.instructions)}</p>` : ''}<div class="card-foot">${compact ? '<button class="text-button" data-nav="guide">Pickup details '+icon('arrow')+'</button>' : icon('info')+' Confirm collection day with your host.'}</div></article>`;
+  return `<article class="card pickup-card ${compact ? 'compact' : ''}"><div class="section-label">${icon('trash')} NEXT PICKUP <span class="tiny-badge">${guide.demo_content ? 'Example schedule' : 'Weekly schedule'}</span></div><div class="pickup-main"><div><h3>${pickup.days_away === 0 ? 'Today' : pickup.days_away === 1 ? 'Tomorrow' : day}</h3><p>${escape(pickup.bins)} <span class="dot-separator">·</span> ${escape(pickup.time)}</p></div><div class="calendar"><span>${date.toLocaleDateString('en-US',{month:'short'})}</span><strong>${date.getDate()}</strong></div></div>${!compact ? `<p class="muted small">${escape(pickup.instructions)}</p>` : ''}<div class="card-foot">${compact ? '<button class="text-button" data-nav="guide">Pickup details '+icon('arrow')+'</button>' : icon('info')+' Confirm collection day with your host.'}</div></article>`;
 }
-function hero(guest) {
-  return `<section class="hero"><div class="hero-copy"><span class="eyebrow">${guest ? 'WELCOME TO OUR LITTLE CORNER' : 'YOUR HOME, AT A GLANCE'}</span><h2>${guest ? 'Make yourself<br>at home.' : 'A little more<br>at home.'}</h2><p>${guest ? escape(state.guide.welcome) : 'The little things, all in one place.<br>Settle in. Your house is in good hands.'}</p><span class="hero-note">${icon(guest ? 'leaf' : 'home')} ${guest ? 'A few helpful things for your stay' : 'Old house. A new chapter.'}</span></div><img src="/static/house.svg" alt="An illustrated green-roofed house surrounded by trees" class="house-art"></section>`;
+function hero(guest, guide = state.guide) {
+  return `<section class="hero"><div class="hero-copy"><span class="eyebrow">${guest ? 'WELCOME TO OUR LITTLE CORNER' : 'YOUR HOME, AT A GLANCE'}</span><h2>${guest ? 'Make yourself<br>at home.' : 'A little more<br>at home.'}</h2><p>${guest ? escape(guide.welcome) : 'The little things, all in one place.<br>Settle in. Your house is in good hands.'}</p><span class="hero-note">${icon(guest ? 'leaf' : 'home')} ${guest ? 'A few helpful things for your stay' : 'Old house. A new chapter.'}</span></div><img src="/static/house.svg" alt="An illustrated green-roofed house surrounded by trees" class="house-art"></section>`;
 }
 function deviceCard(device) {
   const active = device.on;
@@ -93,18 +93,18 @@ function overview() {
   const devices = state.devices.filter(device => !state.room || state.room === device.room);
   return `${hero(false)}<div class="stats"><div>${icon('light')}<strong>${lights} lights on</strong><span>A little glow</span></div><div>${icon('climate')}<strong>${climate ? `${climate.temperature}° inside` : 'No thermostat'}</strong><span>${climate ? 'Mock reading' : 'No mock temperature'}</span></div><div>${icon('shield')}<strong>Just a demo</strong><span>No real devices connected</span></div></div><section class="scenes-section"><div class="section-heading"><div><h2>Set the mood</h2><p>A small change for the whole house.</p></div><span class="subtle-label">QUICK SCENES</span></div><div class="scenes"><button data-scene="morning"><span class="scene-icon morning">${icon('sun')}</span><span><strong>Good morning</strong><small>Indoor lights 80% · outside off · AC 72°F Auto · fan off</small></span>${icon('arrow')}</button><button data-scene="evening"><span class="scene-icon evening">${icon('moon')}</span><span><strong>Cozy evening</strong><small>All lights 45% · AC 72°F Auto · fan off</small></span>${icon('arrow')}</button><button data-scene="away"><span class="scene-icon away">${icon('leaf')}</span><span><strong>Heading out</strong><small>Lights &amp; fan off · AC 78°F Auto</small></span>${icon('arrow')}</button></div></section><div class="dashboard-bottom"><section class="rooms-section"><div class="section-heading"><div><h2>Around the house <span class="count">${devices.length}</span></h2><p>All your everyday comforts.</p></div><span class="status-dot">Demo devices</span></div><div class="room-tabs" role="group" aria-label="Filter devices by room">${rooms.map((room, index) => `<button data-room="${index}" class="${state.room === room ? 'selected' : ''}" aria-pressed="${state.room === room}">${room ? escape(room) : 'All rooms'}</button>`).join('')}</div><div class="devices">${devices.map(deviceCard).join('') || '<p class="muted">No mock devices configured.</p>'}</div></section><aside class="right-rail">${pickupCard(true)}<article class="card house-note"><span class="note-icon">${icon('tool')}</span><p class="eyebrow">A NEW CHAPTER</p><h3>Good things take<br>a little time.</h3><p class="muted small">An old house, a fresh start. Keep the next little jobs in one place.</p><button class="text-button" data-nav="maintenance">House to-dos ${icon('arrow')}</button></article><button class="guest-link" data-action="guest">${icon('book')} Take a peek at the guest guide ${icon('arrow')}</button></aside></div>`;
 }
-function guidePage(guest) {
-  const guide = state.guide;
+function guidePage(guest, guide = state.guide, preview = false) {
+  if (!guest) return guideEditorPage();
   const notes = items => items.map((item,index) => `<article class="guide-item"><span class="number">${String(index+1).padStart(2,'0')}</span><div><h3>${escape(item.title)}</h3><p>${escape(item.text)}</p></div></article>`).join('');
   const rules = guide.house_rules || [];
   return `<div class="guest-guide">
     ${guide.demo_content ? `<div class="guide-notice">${icon('info')}<p><strong>Sample guide — confirm with your host.</strong><br>Pickup, house rules and contacts are examples, not verified house details.</p></div>` : ''}
-    <nav class="guide-shortcuts" aria-label="Find guest information">
+    ${preview ? '' : `<nav class="guide-shortcuts" aria-label="Find guest information">
       ${[['pickup','Trash pickup'],['wifi','Wi-Fi'],['rules','House rules'],['care','House care'],['contacts','Contacts']].map(([id,label]) => `<a href="/guest#guest-${id}">${label}</a>`).join('')}
-    </nav>
-    ${guest ? hero(true) : '<div class="page-intro"><span class="eyebrow">THE SHARED SIDE OF HOME</span><h2>The house guide</h2><p>Everything here is visible to guests. Keep private details elsewhere.</p></div>'}
+    </nav>`}
+    ${hero(true, guide)}
     <div class="guide-columns"><section>
-      <section aria-labelledby="guest-pickup"><h2 id="guest-pickup" tabindex="-1">Trash pickup</h2>${pickupCard()}</section>
+      <section aria-labelledby="guest-pickup"><h2 id="guest-pickup" tabindex="-1">Trash pickup</h2>${pickupCard(false, guide)}</section>
       <section class="guide-section card guest-essentials" aria-labelledby="guest-wifi"><h2 id="guest-wifi" tabindex="-1">Wi-Fi</h2>
         <h3>${guide.wifi?.network ? `Network: ${escape(guide.wifi.network)}` : 'Connection details from your host'}</h3>
         <p>${escape(guide.wifi?.instructions || 'Ask your host for the guest network name and password. Keep connection details private.')}</p>
@@ -123,6 +123,143 @@ function guidePage(guest) {
       ${guide.address ? `<address class="contact-address"><strong>House address</strong><br>${escape(guide.address)}</address>` : '<p class="arrival-note"><strong>House address not provided.</strong><br>Confirm it with your host so you can share your location in an emergency.</p>'}
     </article><div class="guest-note">${icon('leaf')}<p>Thank you for being part<br>of our home's story.</p></div></aside></div>
   </div>`;
+}
+function guideEditorPage() {
+  const editor = state.guideEditor;
+  if (!editor || editor.loading) return '<p role="status">Loading the guide editor…</p>';
+  if (editor.loadError) return `<section class="card guide-editor"><p role="alert">${escape(editor.loadError)}</p><button class="text-button" data-action="retry-guide-editor">Try again</button></section>`;
+  const revisions = editor.revisions.map(revision => `<li>
+    <div><strong>Revision ${revision.id} · ${escape(revision.name)}</strong>
+    <time datetime="${escape(revision.saved_at)}">${escape(new Date(revision.saved_at).toLocaleString())}</time></div>
+    ${editor.writable ? `<div class="guide-revision-actions"><button class="text-button" data-guide-revision="${revision.id}">Load revision</button><button class="text-button" data-guide-revision="${revision.id}" data-before-publish>Load previous version</button></div>` : ''}
+  </li>`).join('');
+  return `<div class="guide-workbench">
+    <section class="card guide-editor" aria-labelledby="edit-guide-title">
+      <p class="eyebrow">THE SHARED SIDE OF HOME</p>
+      <h2 id="edit-guide-title">Edit the guest guide</h2>
+      <p>Changes are private until you publish. The published guide is visible to anyone who can reach this house page; leave out passwords, door codes and private notes.</p>
+      ${editor.warning ? `<p class="guide-read-only">${escape(editor.warning)}</p>` : ''}
+      <form id="guide-editor-form">
+        <label for="guide-source">Guide JSON</label>
+        <p id="guide-source-help" class="muted">Change text inside double quotes. Keep the property names and JSON punctuation in place.</p>
+        <textarea id="guide-source" rows="12" spellcheck="false" autocapitalize="off" aria-describedby="guide-source-help guide-feedback" ${editor.writable && !editor.publishing ? '' : 'readonly'}></textarea>
+        <p class="guide-feedback" id="guide-feedback" role="status" aria-live="polite"></p>
+        <div class="guide-editor-actions">
+          <button class="primary" type="submit" ${editor.writable && !editor.publishing && editor.dirty && editor.valid ? '' : 'disabled'}>Publish guide</button>
+          <a href="/api/owner/guide/export" download="house.json">Export published JSON</a>
+        </div>
+      </form>
+    </section>
+    <section class="card guide-history" aria-labelledby="guide-history-title">
+      <h2 id="guide-history-title">Revision history</h2>
+      <p>Publications are saved here. Loading a revision changes only your draft.</p>
+      ${revisions ? `<ol>${revisions}</ol>` : '<p class="muted">No revisions yet.</p>'}
+    </section>
+    <section aria-labelledby="guide-preview-title">
+      <div class="section-heading guide-preview-heading"><div><p class="eyebrow">WHAT GUESTS WILL SEE</p><h2 id="guide-preview-title">Live guest preview</h2><p id="guide-preview-status"></p></div></div>
+      <div id="guide-preview"></div>
+    </section>
+  </div>`;
+}
+function updateGuidePreview(editor, redraw = false) {
+  const source = document.querySelector('#guide-source');
+  if (!source || state.guideEditor !== editor) return;
+  source.setAttribute('aria-invalid', String(Boolean(editor.validationError)));
+  const feedback = document.querySelector('#guide-feedback');
+  feedback.classList.toggle('invalid', Boolean(editor.validationError || editor.error));
+  feedback.textContent = editor.validationError || editor.error || editor.message || '';
+  document.querySelector('#guide-editor-form button[type=submit]').disabled = !(editor.writable && !editor.publishing && editor.dirty && editor.valid);
+  document.querySelector('#guide-preview-status').textContent = editor.valid
+    ? (editor.dirty ? 'Previewing your unpublished draft.' : 'Showing the published guide.')
+    : 'Showing the last valid guide while you edit.';
+  if (redraw) {
+    const guide = editor.preview;
+    document.querySelector('#guide-preview').innerHTML = `<div class="guide-preview-identity"><strong>${escape(guide.name)}</strong><span>${escape(guide.tagline)}</span></div>${guidePage(true, guide, true)}`;
+  }
+}
+async function loadGuideEditor() {
+  const editor = {loading:true};
+  state.guideEditor = editor;
+  try {
+    const data = await api('/owner/guide');
+    Object.assign(editor, data, {preview:state.guide, valid:true, dirty:false});
+  } catch (error) {
+    editor.loadError = error.message;
+  } finally {
+    editor.loading = false;
+    if (state.guideEditor === editor && state.view === 'owner' && state.tab === 'guide') render();
+  }
+}
+function updateGuideDraft(editor, source) {
+  clearTimeout(editor.timer);
+  editor.draft = source;
+  editor.dirty = source !== editor.source;
+  editor.valid = !editor.dirty;
+  editor.validationError = '';
+  editor.error = '';
+  editor.message = editor.dirty ? 'Checking your draft…' : '';
+  if (!editor.dirty) editor.preview = state.guide;
+  const requestId = editor.requestId = (editor.requestId || 0) + 1;
+  updateGuidePreview(editor, !editor.dirty);
+  if (!editor.dirty) return;
+  editor.timer = setTimeout(async () => {
+    if (state.guideEditor !== editor) return;
+    try {
+      const response = await api('/owner/guide/preview', 'POST', {source});
+      if (editor.requestId !== requestId) return;
+      editor.preview = response.guide;
+      editor.valid = true;
+      editor.message = 'Draft is valid. Publish when you’re ready.';
+    } catch (error) {
+      if (editor.requestId !== requestId) return;
+      editor.validationError = error.message;
+    }
+    updateGuidePreview(editor, true);
+  }, 280);
+}
+async function loadGuideRevision(button) {
+  const editor = state.guideEditor;
+  if (!editor.writable || editor.publishing) return;
+  const draft = editor.draft;
+  try {
+    const revision = await api(`/owner/guide/revisions/${button.dataset.guideRevision}`);
+    const textarea = document.querySelector('#guide-source');
+    if (state.guideEditor !== editor || editor.publishing || editor.draft !== draft || !textarea) return;
+    textarea.value = button.hasAttribute('data-before-publish') ? revision.previous_source : revision.source;
+    updateGuideDraft(editor, textarea.value);
+    textarea.focus();
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+async function publishGuide() {
+  const editor = state.guideEditor;
+  if (!editor?.valid || !editor.writable || !editor.dirty || editor.publishing) return;
+  editor.publishing = true;
+  editor.error = '';
+  editor.message = 'Publishing…';
+  document.querySelector('#guide-source').readOnly = true;
+  updateGuidePreview(editor);
+  try {
+    const result = await api('/owner/guide/publish', 'POST', {source:editor.draft, base:editor.base});
+    if (state.guideEditor !== editor) return;
+    state.guide = result.guide;
+    Object.assign(editor, {source:result.source, base:result.base, draft:result.source, preview:result.guide, dirty:false,
+      revisions:result.revisions, message:'Guide published. Guests can see it now.'});
+    toast(editor.message);
+  } catch (error) {
+    if (error.cause === 'read_only_guide') {
+      editor.writable = false;
+      editor.warning = error.message;
+      editor.message = '';
+    } else editor.error = error.message;
+  } finally {
+    editor.publishing = false;
+    if (state.guideEditor === editor && state.view === 'owner' && state.tab === 'guide') {
+      render();
+      document.querySelector('#guide-source').focus({preventScroll:true});
+    }
+  }
 }
 function maintenancePage() {
   const tasks = state.taskItems;
@@ -160,6 +297,15 @@ function render(focusTarget) {
   const heading = document.querySelector('main h1');
   heading.id = 'main-heading';
   heading.tabIndex = -1;
+  if (!guest && state.tab === 'guide') {
+    const editor = state.guideEditor;
+    if (!editor) loadGuideEditor();
+    const source = document.querySelector('#guide-source');
+    if (source) {
+      source.value = editor.draft ?? editor.source;
+      updateGuidePreview(editor, true);
+    }
+  }
   if (focusTarget) focusContent(focusTarget);
   else if (restore) {
     const replacement = document.querySelector(restore);
@@ -193,6 +339,11 @@ async function runChange(work) {
 document.addEventListener('click', async event => {
   const button = event.target.closest('button');
   if (!button) return;
+  if (button.dataset.guideRevision) await loadGuideRevision(button);
+  if (button.dataset.action === 'retry-guide-editor') {
+    loadGuideEditor();
+    render('#main-heading');
+  }
   if (button.dataset.editTask) {
     const task = state.taskItems.find(item => item.id === button.dataset.editTask);
     state.editingTask = task.id; state.taskDraft = {title:task.title, detail:task.detail}; render();
@@ -220,7 +371,7 @@ document.addEventListener('click', async event => {
     history.replaceState({},'',state.view === 'guest' ? '/guest' : '/owner'); render('#main-heading'); window.scrollTo(0,0);
   }
   if (button.dataset.action === 'logout') await runChange(async () => {
-    await api('/logout','POST',{}); Object.assign(state, await api('/session')); state.view = 'guest'; state.tab = 'overview'; state.devices=[]; state.tasks={}; state.taskItems=[]; resetTaskForm(); history.replaceState({},'','/guest'); toast('Signed out. You’re in the guest view.');
+    await api('/logout','POST',{}); Object.assign(state, await api('/session')); state.view = 'guest'; state.tab = 'overview'; state.devices=[]; state.tasks={}; state.taskItems=[]; state.guideEditor=null; resetTaskForm(); history.replaceState({},'','/guest'); toast('Signed out. You’re in the guest view.');
   });
   if (button.dataset.power) await runChange(async () => {
     const device = state.devices.find(item => item.id === button.dataset.power);
@@ -250,6 +401,7 @@ document.addEventListener('change', async event => {
   });
 });
 document.addEventListener('input', event => {
+  if (event.target.id === 'guide-source') updateGuideDraft(state.guideEditor, event.target.value);
   if (event.target.dataset.taskField) state.taskDraft[event.target.dataset.taskField] = event.target.value;
   if (event.target.dataset.setting !== 'brightness') return;
   const reading = event.target.closest('.device-card').querySelector('.light-level');
@@ -257,6 +409,11 @@ document.addEventListener('input', event => {
   reading.querySelector(':scope > span').textContent = 'Release to save brightness';
 });
 document.addEventListener('submit', async event => {
+  if (event.target.id === 'guide-editor-form') {
+    event.preventDefault();
+    await publishGuide();
+    return;
+  }
   if (event.target.id !== 'task-form') return;
   event.preventDefault();
   await runChange(async () => {

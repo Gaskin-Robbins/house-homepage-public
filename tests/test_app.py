@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 import zoneinfo
@@ -7,7 +8,7 @@ from pathlib import Path
 
 from unittest import mock
 
-from app import DEFAULT_PORT, config_path, create_app, resolve_port
+from app import DEFAULT_PORT, GUIDE_SOURCE_LIMIT, config_path, create_app, resolve_port
 from devices import MockDevices
 
 
@@ -178,6 +179,175 @@ class HouseTests(unittest.TestCase):
         self.assertEqual(guide.status_code, 503)
         self.assertEqual(guide.json['code'], 'invalid_house_guide')
         self.assertIn('pickup.weekday appears more than once', guide.json['error'])
+
+    def test_owner_guide_preview_publish_history_and_export(self):
+        private = Path(self.directory.name) / 'private'
+        private.mkdir()
+        options = {key: value for key, value in self.config.items() if key != 'HOUSE_CONFIG'}
+        with mock.patch.dict('os.environ', CONFIG_DIR=str(private), CHECKOUT_CONFIG_DIR=self.directory.name):
+            self.app = create_app(options)
+            self.client = self.app.test_client()
+            self.csrf = self.client.get('/api/session').json['csrf']
+            base = '/api/owner/guide'
+            for suffix in ['', '/export', '/revisions/1']:
+                self.assertEqual(self.client.get(base + suffix).status_code, 401)
+            for suffix in ['/preview', '/publish']:
+                self.assertEqual(self.mutate(base + suffix, {'source': '{}'}).status_code, 401)
+            self.login()
+            initial = self.client.get(base).json
+            self.assertTrue(initial['writable'])
+            self.assertEqual(initial['revisions'], [])
+            draft = json.loads(initial['source'])
+            original_name = draft['name']
+            draft['name'] = 'Example weekend cottage'
+            draft['welcome'] = 'A' * 9000
+            source = json.dumps(draft)
+            self.assertEqual(self.mutate(base + '/publish', {'source': source}, csrf='wrong').status_code, 403)
+            invalid = self.mutate(base + '/preview', {'source': '{"name":'})
+            self.assertEqual(invalid.status_code, 400)
+            self.assertIn('line 1, column', invalid.json['error'])
+            invalid = self.mutate(base + '/publish', {'source': json.dumps({**draft, 'timezone': 'not-a-timezone'})})
+            self.assertEqual(invalid.status_code, 400)
+            self.assertIn('timezone', invalid.json['error'])
+            preview = self.mutate(base + '/preview', {'source': source})
+            self.assertEqual(preview.status_code, 200, preview.json)
+            self.assertIn('date', preview.json['guide']['pickup'])
+            self.assertEqual(preview.json['guide']['name'], draft['name'])
+            self.assertEqual(self.client.get('/api/guide').json['name'], original_name)
+            self.assertFalse((private / 'house.json').exists())
+
+            result = self.mutate(base + '/publish', {'source': source, 'base': initial['base']})
+            self.assertEqual(result.status_code, 200, result.json)
+            self.assertEqual(json.loads((private / 'house.json').read_bytes()), draft)
+            self.assertEqual(self.app.test_client().get('/api/guide').json, result.json['guide'])
+            revision, = result.json['revisions']
+            self.assertEqual(revision['name'], draft['name'])
+            history = self.client.get(f"{base}/revisions/{revision['id']}").json
+            self.assertEqual(json.loads(history['source']), draft)
+            self.assertEqual(history['previous_source'], initial['source'])
+            self.assertEqual(self.client.get(f'{base}/revisions/404').status_code, 404)
+            export = self.client.get(base + '/export')
+            self.assertEqual(export.headers['Content-Disposition'], 'attachment; filename="house.json"')
+            self.assertEqual(export.json, draft)
+            self.assertEqual(self.mutate(base + '/publish', {'source': source, 'base': result.json['base']}).json['revisions'], [revision])
+
+            self.app = create_app(options)
+            self.client = self.app.test_client()
+            self.csrf = self.client.get('/api/session').json['csrf']
+            self.login()
+            self.assertEqual(self.client.get(base + '/export').json, draft)
+            self.assertEqual(self.client.get(base).json['revisions'], [revision])
+
+    def test_read_only_guide_keeps_guest_view_and_export_without_writing(self):
+        private = Path(self.directory.name) / 'private'
+        private.mkdir()
+        path = private / 'house.json'
+        path.write_bytes((SAMPLES / 'house.example.json').read_bytes())
+        self.app = create_app({**self.config, 'HOUSE_CONFIG': path})
+        self.client = self.app.test_client()
+        self.csrf = self.client.get('/api/session').json['csrf']
+        self.login()
+        base = '/api/owner/guide'
+        original = path.read_text(encoding='utf-8')
+        draft = {**json.loads(original), 'name': 'Example porch house'}
+        payload = {'source': json.dumps(draft), 'base': self.client.get(base).json['base']}
+        with mock.patch('app.os.access', return_value=False):
+            status = self.client.get(base).json
+            self.assertFalse(status['writable'])
+            self.assertIn('read-only', status['warning'])
+            self.assertEqual(self.client.get(base + '/export').status_code, 200)
+            result = self.mutate(base + '/publish', payload)
+            self.assertEqual(result.status_code, 409)
+            self.assertEqual(result.json['code'], 'read_only_guide')
+        with mock.patch('app.os.replace', side_effect=PermissionError):
+            result = self.mutate(base + '/publish', payload)
+            self.assertEqual(result.status_code, 409)
+        self.assertEqual(path.read_text(encoding='utf-8'), original)
+        self.assertEqual(list(private.iterdir()), [path])
+        self.assertEqual(self.client.get(base).json['revisions'], [])
+        self.assertEqual(self.client.get('/api/guide').json['name'], json.loads(original)['name'])
+
+    def test_stale_guide_draft_cannot_replace_a_newer_publication(self):
+        path = Path(self.directory.name) / 'house.json'
+        path.write_bytes((SAMPLES / 'house.example.json').read_bytes())
+        self.app = create_app({**self.config, 'HOUSE_CONFIG': path})
+        self.client = self.app.test_client()
+        self.csrf = self.client.get('/api/session').json['csrf']
+        self.login()
+        url = '/api/owner/guide'
+        initial = self.client.get(url).json
+        source = json.loads(initial['source'])
+        first = {**source, 'name': 'Example hill house'}
+        result = self.mutate(url + '/publish', {'source': json.dumps(first), 'base': initial['base']})
+        self.assertEqual(result.status_code, 200, result.json)
+        self.assertNotEqual(result.json['base'], initial['base'])
+        stale = {**source, 'name': 'Example valley house'}
+        result = self.mutate(url + '/publish', {'source': json.dumps(stale), 'base': initial['base']})
+        self.assertEqual(result.status_code, 409)
+        self.assertIn('changed since you opened it', result.json['error'])
+        self.assertEqual(json.loads(path.read_bytes()), first)
+        self.assertEqual(len(self.client.get(url).json['revisions']), 1)
+
+    def test_preview_and_publish_share_the_guide_source_size_limit(self):
+        path = Path(self.directory.name) / 'house.json'
+        path.write_bytes((SAMPLES / 'house.example.json').read_bytes())
+        self.app = create_app({**self.config, 'HOUSE_CONFIG': path})
+        self.client = self.app.test_client()
+        self.csrf = self.client.get('/api/session').json['csrf']
+        self.login()
+        url = '/api/owner/guide'
+        initial = self.client.get(url).json
+        draft = {**json.loads(initial['source']), 'welcome': ''}
+        remaining = GUIDE_SOURCE_LIMIT - len(json.dumps(draft, ensure_ascii=False).encode('utf-8'))
+        draft['welcome'] = 'é' * (remaining // 2) + 'a' * (remaining % 2)
+        source = json.dumps(draft, ensure_ascii=False)
+        self.assertEqual(len(source.encode('utf-8')), GUIDE_SOURCE_LIMIT)
+        for action, metadata in [('preview', {}), ('publish', {'base': initial['base']})]:
+            with self.subTest(action=action):
+                oversize = self.mutate(f'{url}/{action}', {'source': source + ' ', **metadata})
+                self.assertEqual(oversize.status_code, 413)
+                result = self.mutate(f'{url}/{action}', {'source': source, **metadata})
+                self.assertEqual(result.status_code, 200, result.json)
+        self.assertEqual(self.client.get(url + '/export').get_data(as_text=True), source)
+
+    def test_failed_guide_revision_commit_restores_publication_and_allows_retry(self):
+        class FailingCommit(sqlite3.Connection):
+            def commit(self):
+                raise sqlite3.OperationalError('Example commit failure')
+
+        connect = sqlite3.connect
+        root = Path(self.directory.name)
+        options = {key: value for key, value in self.config.items() if key != 'HOUSE_CONFIG'}
+        for existing in (True, False):
+            with self.subTest(existing=existing):
+                directory = root / str(existing)
+                directory.mkdir()
+                path = directory / 'house.json'
+                if existing:
+                    path.write_bytes((SAMPLES / 'house.example.json').read_bytes())
+                with mock.patch.dict('os.environ', CONFIG_DIR=str(directory), CHECKOUT_CONFIG_DIR=str(directory)):
+                    self.app = create_app({**options, 'DATA_DIR': directory / 'data'})
+                self.client = self.app.test_client()
+                self.csrf = self.client.get('/api/session').json['csrf']
+                self.login()
+                url = '/api/owner/guide'
+                initial = self.client.get(url).json
+                draft = {**json.loads(initial['source']), 'name': 'Example garden house'}
+                payload = {'source': json.dumps(draft), 'base': initial['base']}
+                with mock.patch('app.sqlite3.connect', side_effect=lambda *args: connect(*args, factory=FailingCommit)):
+                    result = self.mutate(url + '/publish', payload)
+                self.assertEqual(result.status_code, 503)
+                self.assertEqual(path.exists(), existing)
+                if existing:
+                    self.assertEqual(path.read_text(encoding='utf-8'), initial['source'])
+                self.assertEqual(self.client.get(url).json, initial)
+                self.assertEqual(self.client.get('/api/guide').json['name'], json.loads(initial['source'])['name'])
+                result = self.mutate(url + '/publish', payload)
+                self.assertEqual(result.status_code, 200, result.json)
+                revision, = result.json['revisions']
+                saved = self.client.get(f"{url}/revisions/{revision['id']}").json
+                self.assertEqual(saved['previous_source'], initial['source'])
+                self.assertEqual(json.loads(path.read_bytes()), draft)
 
     def test_login_csrf_rotation_and_logout_revoke_access(self):
         self.assertEqual(self.mutate('/api/login', {'password': 'wrong'}).status_code, 401)

@@ -1,4 +1,5 @@
 """Local-first house homepage. Served by Waitress, not Flask's dev server."""
+import hashlib
 import hmac
 import json
 import os
@@ -6,14 +7,17 @@ import re
 import secrets
 import signal
 import sqlite3
+import stat
+import tempfile
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone as utc_timezone
 from functools import wraps
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Flask, jsonify, request, send_from_directory, session
+from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from devices import MockDevices, load_device_inventory
@@ -21,6 +25,10 @@ from devices import MockDevices, load_device_inventory
 ROOT = Path(__file__).parent
 DEFAULT_PORT = 8765
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+GUIDE_SOURCE_LIMIT = 256 * 1024
+# Each source byte may take up to six bytes when JSON-escaped, plus the wrapper and base token.
+GUIDE_REQUEST_LIMIT = GUIDE_SOURCE_LIMIT * 6 + 256
+GUIDE_READ_ONLY = "The house configuration is read-only. Export the guide to edit it on the host."
 
 
 def config_path(filename):
@@ -51,7 +59,7 @@ def resolve_port(value=None):
     return port
 
 
-def load_house_guide(path):
+def parse_house_guide(source):
     class GuideObject(dict):
         def __init__(self, pairs):
             super().__init__()
@@ -62,13 +70,11 @@ def load_house_guide(path):
                 self[field] = value
 
     try:
-        house = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=GuideObject)
+        house = json.loads(source, object_pairs_hook=GuideObject)
     except json.JSONDecodeError as error:
         raise ValueError(f"Invalid JSON at line {error.lineno}, column {error.colno}.") from error
-    except UnicodeDecodeError as error:
-        raise ValueError("Save the file as UTF-8.") from error
-    except OSError as error:
-        raise ValueError("The file could not be read. Check that it exists and is readable.") from error
+    except (ValueError, RecursionError) as error:
+        raise ValueError("JSON contains a value that is too large or deeply nested.") from error
 
     def check_object(obj, path, strings, other=(), optional=()):
         if not isinstance(obj, dict):
@@ -115,10 +121,52 @@ def load_house_guide(path):
             if not isinstance(phone, str) or (phone and not re.fullmatch(r"\+?[0-9 ()-]*[0-9][0-9 ()-]*", phone)):
                 raise ValueError(f"{item_path}.phone must be empty or a phone number using digits, spaces, parentheses, hyphens and an optional leading +.")
 
+    try:
+        json.dumps(house, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError("Use valid UTF-8 text.") from error
+    return house, timezone
+
+
+def read_house_source(path):
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("Save the file as UTF-8.") from error
+    except OSError as error:
+        raise ValueError("The file could not be read. Check that it exists and is readable.") from error
+
+
+def guide_version(source):
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
+def present_house_guide(house, timezone):
     today = datetime.now(timezone).date()
+    pickup = house["pickup"]
+    weekday = pickup["weekday"]
     delta = (weekday - today.weekday()) % 7
-    pickup.update(date=(today + timedelta(days=delta)).isoformat(), days_away=delta)
-    return house
+    return {**house, "pickup": {**pickup, "date": (today + timedelta(days=delta)).isoformat(), "days_away": delta}}
+
+
+def load_house_guide(path):
+    return present_house_guide(*parse_house_guide(read_house_source(path)))
+
+
+def atomic_write_guide(path, source):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
+                                         dir=path.parent, delete=False) as file:
+            temporary = Path(file.name)
+            file.write(source)
+        if path.exists():
+            temporary.chmod(stat.S_IMODE(path.stat().st_mode))
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def create_app(config=None):
@@ -138,6 +186,14 @@ def create_app(config=None):
     )
     if config:
         app.config.update(config)
+    private = os.environ.get("CONFIG_DIR")
+    checkout = Path(os.environ.get("CHECKOUT_CONFIG_DIR") or ROOT / "config")
+    selected_guide = Path(app.config["HOUSE_CONFIG"])
+    if config and "HOUSE_CONFIG" in config and selected_guide.name != "house.example.json":
+        guide_target = selected_guide
+    else:
+        guide_target = (Path(private).expanduser() if private else checkout) / "house.json"
+    guide_lock = threading.Lock()
     if not app.config["DEMO_MODE"]:
         if len(app.config["OWNER_PASSWORD"]) < 12 or len(app.config["SECRET_KEY"]) < 32:
             raise RuntimeError("Non-demo mode requires OWNER_PASSWORD (12+ characters) and SESSION_SECRET (32+ characters).")
@@ -167,6 +223,10 @@ def create_app(config=None):
     with sqlite3.connect(database) as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, done INTEGER NOT NULL)")
+        db.execute("""CREATE TABLE IF NOT EXISTS guide_revisions (
+            id INTEGER PRIMARY KEY, saved_at TEXT NOT NULL, name TEXT NOT NULL,
+            source TEXT NOT NULL, previous_source TEXT NOT NULL
+        )""")
         if "title" not in {column[1] for column in db.execute("PRAGMA table_info(tasks)")}:
             db.execute("ALTER TABLE tasks ADD COLUMN title TEXT NOT NULL DEFAULT ''")
             db.execute("ALTER TABLE tasks ADD COLUMN detail TEXT NOT NULL DEFAULT ''")
@@ -248,11 +308,129 @@ def create_app(config=None):
     @app.get("/api/guide")
     def guide():
         try:
-            return jsonify(load_house_guide(app.config["HOUSE_CONFIG"]))
+            with guide_lock:
+                return jsonify(load_house_guide(app.config["HOUSE_CONFIG"]))
         except ValueError as error:
             message = f"Check {Path(app.config['HOUSE_CONFIG']).name}: {error}"
             app.logger.warning("%s", message)
             return jsonify(error=message, code="invalid_house_guide"), 503
+
+    def guide_is_writable():
+        return (guide_target.parent.is_dir() and os.access(guide_target.parent, os.W_OK | os.X_OK)
+                and (not guide_target.exists() or guide_target.is_file() and os.access(guide_target, os.W_OK)))
+
+    def guide_draft():
+        request.max_content_length = GUIDE_REQUEST_LIMIT
+        body = request.get_json()
+        source = body.get("source") if isinstance(body, dict) else None
+        if not isinstance(source, str):
+            raise ValueError("Expected the guide as JSON text.")
+        try:
+            if len(source.encode("utf-8")) > GUIDE_SOURCE_LIMIT:
+                raise RequestEntityTooLarge()
+        except UnicodeEncodeError as error:
+            raise ValueError("Use valid UTF-8 text.") from error
+        return source, parse_house_guide(source)
+
+    def guide_revisions():
+        with sqlite3.connect(database) as db:
+            return [dict(id=key, saved_at=saved_at, name=name) for key, saved_at, name in db.execute(
+                "SELECT id, saved_at, name FROM guide_revisions ORDER BY id DESC")]
+
+    @app.get("/api/owner/guide")
+    @owner_only
+    def owner_guide():
+        try:
+            with guide_lock:
+                source = read_house_source(app.config["HOUSE_CONFIG"])
+                writable = guide_is_writable()
+                revisions = guide_revisions()
+        except ValueError as error:
+            return jsonify(error=str(error)), 503
+        return jsonify(source=source, base=guide_version(source), writable=writable, warning=None if writable else GUIDE_READ_ONLY,
+                       revisions=revisions)
+
+    @app.post("/api/owner/guide/preview")
+    @owner_only
+    def preview_guide():
+        try:
+            _, parsed = guide_draft()
+            return jsonify(guide=present_house_guide(*parsed))
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+
+    @app.post("/api/owner/guide/publish")
+    @owner_only
+    def publish_guide():
+        try:
+            source, parsed = guide_draft()
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+        base = request.get_json().get("base")
+        if not isinstance(base, str):
+            return jsonify(error="Reload the guide editor before publishing."), 400
+        source = source.replace("\r\n", "\n").replace("\r", "\n")
+        with guide_lock:
+            if not guide_is_writable():
+                return jsonify(error=GUIDE_READ_ONLY, code="read_only_guide"), 409
+            current_path = Path(app.config["HOUSE_CONFIG"])
+            if current_path != guide_target and guide_target.exists():
+                return jsonify(error="A new house.json was added on the host. Restart the app to load it before publishing."), 409
+            try:
+                previous = read_house_source(current_path)
+            except ValueError as error:
+                return jsonify(error=str(error)), 503
+            if base != guide_version(previous):
+                return jsonify(error="The published guide changed since you opened it. Copy your draft before reloading. You can export the latest JSON to compare."), 409
+            if current_path != guide_target or source != previous:
+                replaced = False
+                try:
+                    with sqlite3.connect(database) as db:
+                        db.execute(
+                            "INSERT INTO guide_revisions (saved_at, name, source, previous_source) VALUES (?, ?, ?, ?)",
+                            (datetime.now(utc_timezone.utc).isoformat(), parsed[0]["name"], source, previous),
+                        )
+                        atomic_write_guide(guide_target, source)
+                        replaced = True
+                        db.commit()
+                except OSError:
+                    return jsonify(error=GUIDE_READ_ONLY, code="read_only_guide"), 409
+                except sqlite3.Error:
+                    if replaced:
+                        try:
+                            if current_path == guide_target:
+                                atomic_write_guide(guide_target, previous)
+                            else:
+                                guide_target.unlink(missing_ok=True)
+                        except OSError:
+                            app.logger.error("Could not restore the guide after a failed revision commit.")
+                            return jsonify(error="Could not save the revision or restore the guide. Check house.json on the host."), 503
+                    app.logger.error("Could not save the guide revision.")
+                    return jsonify(error="Could not save the guide revision. The published guide was not changed; try again."), 503
+                app.config["HOUSE_CONFIG"] = guide_target
+            return jsonify(source=source, base=guide_version(source), guide=present_house_guide(*parsed), revisions=guide_revisions())
+
+    @app.get("/api/owner/guide/revisions/<int:revision_id>")
+    @owner_only
+    def guide_revision(revision_id):
+        with sqlite3.connect(database) as db:
+            revision = db.execute("SELECT source, previous_source FROM guide_revisions WHERE id = ?",
+                                  (revision_id,)).fetchone()
+        if revision is None:
+            return jsonify(error="Guide revision not found."), 404
+        return jsonify(source=revision[0], previous_source=revision[1])
+
+    @app.get("/api/owner/guide/export")
+    @owner_only
+    def export_guide():
+        try:
+            with guide_lock:
+                source = read_house_source(app.config["HOUSE_CONFIG"])
+                parse_house_guide(source)
+        except ValueError as error:
+            return jsonify(error=str(error)), 503
+        return app.response_class(source, mimetype="application/json",
+                                  headers={"Content-Disposition": 'attachment; filename="house.json"'})
 
     @app.get("/api/devices")
     @owner_only
