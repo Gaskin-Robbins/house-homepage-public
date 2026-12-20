@@ -7,6 +7,7 @@ const icons = {
   fan: '<circle cx="12" cy="12" r="2"/><path d="M10 10C3-1 20-1 15 9m0 2c13-3 6 13 0 5m-4-2c-3 13-13-1-4-2"/>',
   book: '<path d="M12 5C8 2 3 3 2 4v16c3-2 7-2 10 0 3-2 7-2 10 0V4c-1-1-6-2-10 1Zm0 0v15"/>',
   tool: '<path d="m14 7 3 3 4-4a7 7 0 0 1-9 9l-6 6-3-3 6-6a7 7 0 0 1 9-9Z"/>',
+  systems: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 8h16m-12-2h1"/><circle cx="12" cy="14" r="3.5"/>',
   plug: '<path d="M8 2v5m8-5v5M6 7h12v3a6 6 0 0 1-12 0Zm6 9v6"/>',
   arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
   shield: '<path d="m12 2 8 4v6c0 6-8 10-8 10S4 18 4 12V6Z"/><path d="m8 12 3 3 5-6"/>',
@@ -21,11 +22,21 @@ const icons = {
 };
 const icon = (name, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.home}</svg>`;
 const escape = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-const emptyTask = () => ({title:'', detail:'', due_date:'', repeat_mode:'', repeat_interval:1, repeat_unit:'days'});
+const emptyTask = () => ({title:'', detail:'', due_date:'', repeat_mode:'', repeat_interval:1, repeat_unit:'days', system_id:''});
 const state = {role:'guest', view:'guest', tab:'overview', room:'', devices:[], guide:null, csrf:'', demo:true, busy:false};
-Object.assign(state, {taskItems:[], taskToday:null, editingTask:null, taskDraft:emptyTask(), guideEditor:null});
+Object.assign(state, {taskItems:[], taskToday:null, systems:[], systemCategory:'', systemSearch:'', guideEditor:null});
+resetTaskForm();
+resetSystemForm();
 function resetTaskForm() {
   state.editingTask = null; state.taskDraft = emptyTask();
+}
+function resetSystemForm() {
+  state.editingSystem = null; state.systemDraft = {category:'other'};
+}
+function clearOwnerData() {
+  state.devices = []; state.taskItems = []; state.taskToday = null; state.systems = [];
+  state.systemCategory = ''; state.systemSearch = ''; state.guideEditor = null;
+  resetTaskForm(); resetSystemForm();
 }
 async function loadTasks() {
   const maintenance = await api('/maintenance');
@@ -44,19 +55,19 @@ async function api(path, method = 'GET', body) {
   const result = await response.json();
   if (!response.ok) {
     if (response.status === 401 && path !== '/login') {
-      state.role = 'guest'; state.view = 'guest'; state.devices = []; state.taskItems = []; state.guideEditor = null; resetTaskForm(); render();
+      state.role = 'guest'; state.view = 'guest'; state.tab = 'overview'; clearOwnerData(); render();
     }
     throw new Error(result.error || 'Something went wrong. Please try again.', {cause: result.code});
   }
   return result;
 }
 async function loadOwner() {
-  const [devices] = await Promise.all([api('/devices'), loadTasks()]);
-  state.devices = devices.devices;
+  const [devices, directory] = await Promise.all([api('/devices'), api('/systems'), loadTasks()]);
+  state.devices = devices.devices; state.systems = directory.systems;
 }
 function restoreOwnerLocation() {
   const [tab, query = ''] = location.hash.slice(1).split('?');
-  if (['overview','maintenance','guide','integrations'].includes(tab)) state.tab = tab;
+  if (['overview','maintenance','systems','guide','integrations'].includes(tab)) state.tab = tab;
   const room = new URLSearchParams(query).get('room');
   state.room = state.devices.some(device => device.room === room) ? room : '';
 }
@@ -261,6 +272,10 @@ async function publishGuide() {
     }
   }
 }
+function taskSystemBadge(task) {
+  const system = state.systems.find(item => item.id === task.system_id);
+  return system ? `<button type="button" class="tiny-badge task-system-badge" data-show-system="${escape(system.id)}">${escape(system.name)}</button>` : '';
+}
 const taskDate = value => new Date(value + 'T00:00:00Z').toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric', timeZone:'UTC'});
 function taskGroup(task) {
   if (task.done) return 'Done';
@@ -272,7 +287,7 @@ function taskRow(task) {
   const repeat = task.repeat_mode ? `Every ${task.repeat_interval} ${task.repeat_interval === 1 ? task.repeat_unit.slice(0,-1) : task.repeat_unit} · ${task.repeat_mode === 'fixed' ? 'Fixed schedule' : 'After completion'}` : '';
   const info = `<span><strong>${escape(task.title)}</strong>${task.detail ? `<small>${escape(task.detail)}</small>` : ''}${task.due_date ? `<small class="task-due">Due <time datetime="${escape(task.due_date)}">${taskDate(task.due_date)}</time></small>` : ''}${repeat ? `<small>${repeat}</small>` : ''}${task.last_completed ? `<small>Last completed <time datetime="${escape(task.last_completed)}">${taskDate(task.last_completed)}</time></small>` : ''}</span>`;
   return `<div class="task-row">${repeat ? `<div class="task task-repeat">${info}</div>` : `<label class="task ${task.done ? 'done' : ''}"><input type="checkbox" data-task="${task.id}" ${task.done ? 'checked' : ''}>${info}</label>`}
-      <div class="task-actions">${repeat ? `<button class="text-button" data-complete-task="${task.id}" aria-label="Complete ${escape(task.title)}">Complete</button>` : ''}<button class="text-button" data-edit-task="${task.id}" aria-label="Edit ${escape(task.title)}">Edit</button><button class="text-button" data-delete-task="${task.id}" aria-label="Remove ${escape(task.title)}">Remove</button></div></div>`;
+      <div class="task-actions">${taskSystemBadge(task)}${repeat ? `<button class="text-button" data-complete-task="${task.id}" aria-label="Complete ${escape(task.title)}">Complete</button>` : ''}<button class="text-button" data-edit-task="${task.id}" aria-label="Edit ${escape(task.title)}">Edit</button><button class="text-button" data-delete-task="${task.id}" aria-label="Remove ${escape(task.title)}">Remove</button></div></div>`;
 }
 function maintenancePage() {
   const tasks = state.taskItems;
@@ -297,10 +312,67 @@ function maintenancePage() {
         <div><label for="task-interval">Repeat every</label><input id="task-interval" data-task-field="repeat_interval" type="number" min="1" max="365" required value="${escape(draft.repeat_interval)}"></div>
         <div><label for="task-unit">Interval unit</label><select id="task-unit" data-task-field="repeat_unit">${['days','weeks','months'].map(unit => `<option ${draft.repeat_unit === unit ? 'selected' : ''}>${unit}</option>`).join('')}</select></div>
       </div><p class="small muted">${draft.repeat_mode === 'fixed' ? 'Keeps the original schedule, skipping missed dates when you complete it late.' : 'Starts the next interval on the day you complete it.'}</p>` : ''}
+      <label for="task-system">Linked system <span class="muted">(optional)</span></label><select id="task-system" name="system_id" data-task-field="system_id"><option value="">No linked system</option>${state.systems.map(system => `<option value="${escape(system.id)}" ${draft.system_id === system.id ? 'selected' : ''}>${escape(system.name)}</option>`).join('')}</select>
       <div class="task-form-actions"><button class="primary" type="submit">${state.editingTask ? 'Save changes' : 'Add to-do'}</button>${state.editingTask ? '<button type="button" class="text-button" data-action="cancel-task">Cancel</button>' : ''}</div>
     </form><p class="small muted">Due soon includes today and the next 7 days. No automatic reminders are sent.</p>
     ${tasks.some(task => !task.done && task.due_date) ? '<p class="small"><a href="/api/maintenance.ics" download>Download due to-dos (.ics)</a></p>' : '<p class="small muted">No open to-dos with a due date to export.</p>'}</section>
     <article class="card house-note"><span class="note-icon">${icon('lock')}</span><h3>Just for the owner.</h3><p class="muted">Guests can see the published house guide, but not this checklist or your device controls.</p><button class="text-button" data-nav="guide">View shared guide ${icon('arrow')}</button></article></div>`;
+}
+const systemCategories = {hvac:'HVAC', appliance:'Appliances', plumbing:'Plumbing', electrical:'Electrical', exterior:'Exterior', other:'Other'};
+const systemDetails = [
+  ['location','Location',120], ['model','Model number',120], ['serial','Serial number',120],
+  ['filter_size','Filter size or type',120], ['manual_url','Manual URL',500], ['warranty','Warranty',240],
+  ['service_provider','Service provider',160], ['service_contact','Service contact',160], ['notes','Notes',1000],
+];
+function systemContact(value) {
+  const digits = value.replace(/\D/g, '');
+  const phone = /^\+?[\d(). -]+$/.test(value) && digits.length >= 7 && digits.length <= 15;
+  return phone ? `<a href="tel:${value.startsWith('+') ? '+' : ''}${digits}">${escape(value)}</a>` : escape(value);
+}
+function systemCard(system) {
+  const id = escape(system.id);
+  const tasks = state.taskItems.filter(task => task.system_id === system.id);
+  const details = systemDetails.filter(([field]) => !['notes','manual_url'].includes(field) && system[field]);
+  const manual = /^https?:\/\//.test(system.manual_url) ? `<a href="${escape(system.manual_url)}" target="_blank" rel="noopener noreferrer">Open manual ↗</a>` : '';
+  return `<article class="card system-card" id="system-${id}" aria-labelledby="system-name-${id}">
+    <div class="system-card-header"><div><span class="tiny-badge">${systemCategories[system.category]}</span><h3 id="system-name-${id}">${escape(system.name)}</h3></div>
+      <div class="system-actions"><button type="button" class="text-button" data-edit-system="${id}" aria-label="Edit ${escape(system.name)}">Edit</button><button type="button" class="text-button" data-delete-system="${id}" aria-label="Remove ${escape(system.name)}">Remove</button></div></div>
+    ${details.length ? `<dl class="system-details">${details.map(([field,label]) => `<div><dt>${label}</dt><dd>${field === 'service_contact' ? systemContact(system[field]) : escape(system[field])}</dd></div>`).join('')}</dl>` : ''}
+    ${manual}${system.notes ? `<p class="system-notes muted">${escape(system.notes)}</p>` : ''}
+    <div class="system-linked"><div class="system-actions"><h4>Linked house to-dos</h4><button type="button" class="text-button" data-system-task="${id}" aria-label="Add to-do for ${escape(system.name)}">Add to-do</button></div>
+      ${tasks.length ? `<ul>${tasks.map(task => `<li><span>${escape(task.title)}</span><span class="tiny-badge">${task.done ? 'Done' : 'Open'}</span></li>`).join('')}</ul>` : '<p class="small muted">No linked to-dos yet.</p>'}</div>
+  </article>`;
+}
+function systemResults() {
+  const query = state.systemSearch.trim().toLowerCase();
+  const systems = state.systems.filter(system =>
+    (!state.systemCategory || system.category === state.systemCategory) &&
+    (!query || [system.name, systemCategories[system.category], ...systemDetails.map(([field]) => system[field])]
+      .some(value => value.toLowerCase().includes(query))));
+  if (systems.length) return systems.map(systemCard).join('');
+  return `<p class="card muted">${state.systems.length ? 'No systems match your search and filters.' : 'No systems yet. Add your first appliance or home system.'}</p>`;
+}
+function systemField([field, label, limit]) {
+  const value = escape(state.systemDraft[field] || '');
+  const attributes = `id="system-field-${field}" name="${field}" data-system-field="${field}" maxlength="${limit}"`;
+  return `<div class="system-field ${field === 'notes' ? 'system-field-wide' : ''}"><label for="system-field-${field}">${label}</label>${field === 'notes'
+    ? `<textarea ${attributes} rows="3">${value}</textarea>`
+    : `<input ${attributes} type="${field === 'manual_url' ? 'url' : 'text'}" value="${value}" ${field === 'name' ? 'required' : ''}>`}</div>`;
+}
+function systemsPage() {
+  return `<div class="page-intro"><span class="eyebrow">THE WORKING PARTS OF HOME</span><h2>Know what keeps the house running.</h2><p>Keep equipment details, manuals, warranties and service contacts together, just for the owner.</p></div>
+    <div class="systems-layout"><section class="system-directory" aria-labelledby="system-directory-title">
+      <div class="section-heading"><h2 id="system-directory-title">Equipment directory</h2><span class="tiny-badge">${state.systems.length} saved</span></div>
+      <label for="system-search">Search systems</label><input type="search" id="system-search" data-system-search value="${escape(state.systemSearch)}" placeholder="Name, location, model or provider">
+      <div class="system-filters" role="group" aria-label="System categories">${Object.entries({'':'All', ...systemCategories}).map(([value,label]) => `<button type="button" class="tiny-badge" data-system-category="${value}" aria-pressed="${state.systemCategory === value}">${label}</button>`).join('')}</div>
+      <div id="system-results">${systemResults()}</div>
+    </section><form id="system-form" class="card system-form">
+      <h2>${state.editingSystem ? 'Edit system' : 'Add a system'}</h2><p class="small muted">Only the name is required. Use the fields that fit your equipment.</p>
+      <div class="system-form-fields">${systemField(['name','Name',120])}
+        <div class="system-field"><label for="system-field-category">Category</label><select id="system-field-category" name="category" data-system-field="category">${Object.entries(systemCategories).map(([value,label]) => `<option value="${value}" ${state.systemDraft.category === value ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
+        ${systemDetails.map(systemField).join('')}
+      </div><div class="system-actions"><button type="submit" class="primary">${state.editingSystem ? 'Save changes' : 'Add system'}</button>${state.editingSystem ? '<button type="button" class="text-button" data-action="cancel-system">Cancel</button>' : ''}</div>
+    </form></div>`;
 }
 function integrationsPage() {
   return `<div class="page-intro"><span class="eyebrow">ROOM TO GROW</span><h2>A home that grows with you.</h2><p>Mock devices today. Your real house, when you're ready.</p></div><section class="card integration-card"><div class="integration-symbol">${icon('plug')}</div><div><span class="status-dot">Active provider</span><h2>Demo house</h2><p>Simulated devices, saved locally. Controls don't connect to any real equipment.</p><span class="tiny-badge">Local SQLite storage</span></div></section><div class="integration-grid"><article class="card"><span class="eyebrow">NEXT, WHEN YOU'RE READY</span><h3>Connect the real house</h3><p>Home Assistant, MQTT, or another system can replace the mock adapter without changing the dashboard. Setup is a code change, not a connection button yet.</p></article><article class="card"><span class="eyebrow">SELF-HOSTED BY DESIGN</span><h3>Stay close to home</h3><p>Run locally now. Later, use Docker on the homelab and reach it over your LAN or Tailscale. Follow the repository's deployment guide before opening network access.</p></article></div>`;
@@ -316,10 +388,10 @@ function render(focusTarget) {
   }
   const guest = state.view === 'guest';
   if (!guest) history.replaceState({}, '', ownerLocation());
-  const nav = guest ? [['overview','book','Your stay'],['contacts','phone','Useful contacts']] : [['overview','grid','Overview'],['maintenance','tool','House to-dos'],['guide','book','House guide'],['integrations','plug','Connections']];
-  const title = guest ? 'The guest guide' : ({overview:'Home, sweet home',maintenance:'House to-dos',guide:'The house guide',integrations:'Connections'}[state.tab]);
+  const nav = guest ? [['overview','book','Your stay'],['contacts','phone','Useful contacts']] : [['overview','grid','Overview'],['maintenance','tool','House to-dos'],['systems','systems','Systems'],['guide','book','House guide'],['integrations','plug','Connections']];
+  const title = guest ? 'The guest guide' : ({overview:'Home, sweet home',maintenance:'House to-dos',systems:'Appliances & systems',guide:'The house guide',integrations:'Connections'}[state.tab]);
   document.title = `${title} · ${state.guide.name}`;
-  document.querySelector('#app').innerHTML = `<aside class="sidebar"><a href="/" class="brand" aria-label="Our house home"><span class="brand-icon">${icon('home')}</span><span>${escape(state.guide.name)}<small>A LITTLE PLACE FOR EVERYTHING</small></span></a><div class="workspace-label">${guest ? 'MAKE YOURSELF AT HOME' : 'YOUR SPACE'}</div><nav aria-label="Main navigation">${nav.map(([tab,name,label]) => `<button data-nav="${tab}" class="nav-item ${state.tab === tab ? 'active' : ''}" ${state.tab === tab ? 'aria-current="page"' : ''}>${icon(name)}${label}${state.tab === tab ? '<span class="nav-dot"></span>' : ''}</button>`).join('')}</nav><div class="sidebar-bottom"><div class="sidebar-note">${icon('leaf')}<p>${escape(state.guide.tagline)}</p></div>${guest ? `<button class="owner-profile" aria-label="Owner space — ${state.role === 'owner' ? 'Back to your dashboard' : 'Sign in'}" data-action="${state.role === 'owner' ? 'owner' : 'login'}"><span class="profile-avatar">${icon('lock')}</span><span><strong>Owner space</strong><small>${state.role === 'owner' ? 'Back to your dashboard' : 'A little more behind the door'}</small></span>${icon('arrow')}</button>` : `<div class="owner-profile"><span class="profile-avatar">H</span><span><strong>Homeowner</strong><small>House owner</small></span><button class="icon-button" data-action="logout" aria-label="Sign out">↪</button></div>`}</div></aside><main><header class="topbar"><div class="breadcrumb">${icon('home')}<span>${escape(state.guide.name)}</span><span class="slash">/</span><strong>${guest ? 'Guest guide' : 'Owner space'}</strong></div><div class="topbar-right"><span class="access-badge">${icon(guest ? 'book' : 'lock')}${guest ? 'Guest view' : 'Owner view'}</span>${!guest ? '<button class="view-button" data-action="guest">Guest view ↗</button>' : state.role === 'owner' ? '<button class="view-button" data-action="owner">Back to owner ↗</button>' : ''}</div></header><div class="page-content"><div class="page-heading"><div><p class="eyebrow">${guest ? 'THE DOOR IS OPEN' : 'IT\'S GOOD TO BE HOME'}</p><h1>${title}<span class="title-dot">.</span></h1></div><span class="date-label">${new Date().toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'})}</span></div>${!guest ? `<div class="demo-banner">${icon('info')} <span><strong>Room to imagine.</strong> You're trying mock devices. Nothing here controls the real house.</span><span class="demo-pill">DEMO HOME</span></div>` : ''}${guest ? guidePage(true) : state.tab === 'overview' ? overview() : state.tab === 'maintenance' ? maintenancePage() : state.tab === 'guide' ? guidePage(false) : integrationsPage()}<footer><span>${icon('home')} A little home for everything about the house.</span><span>Made for everyday living.</span></footer></div></main>`;
+  document.querySelector('#app').innerHTML = `<aside class="sidebar"><a href="/" class="brand" aria-label="Our house home"><span class="brand-icon">${icon('home')}</span><span>${escape(state.guide.name)}<small>A LITTLE PLACE FOR EVERYTHING</small></span></a><div class="workspace-label">${guest ? 'MAKE YOURSELF AT HOME' : 'YOUR SPACE'}</div><nav aria-label="Main navigation">${nav.map(([tab,name,label]) => `<button data-nav="${tab}" class="nav-item ${state.tab === tab ? 'active' : ''}" ${state.tab === tab ? 'aria-current="page"' : ''}>${icon(name)}${label}${state.tab === tab ? '<span class="nav-dot"></span>' : ''}</button>`).join('')}</nav><div class="sidebar-bottom"><div class="sidebar-note">${icon('leaf')}<p>${escape(state.guide.tagline)}</p></div>${guest ? `<button class="owner-profile" aria-label="Owner space — ${state.role === 'owner' ? 'Back to your dashboard' : 'Sign in'}" data-action="${state.role === 'owner' ? 'owner' : 'login'}"><span class="profile-avatar">${icon('lock')}</span><span><strong>Owner space</strong><small>${state.role === 'owner' ? 'Back to your dashboard' : 'A little more behind the door'}</small></span>${icon('arrow')}</button>` : `<div class="owner-profile"><span class="profile-avatar">H</span><span><strong>Homeowner</strong><small>House owner</small></span><button class="icon-button" data-action="logout" aria-label="Sign out">↪</button></div>`}</div></aside><main><header class="topbar"><div class="breadcrumb">${icon('home')}<span>${escape(state.guide.name)}</span><span class="slash">/</span><strong>${guest ? 'Guest guide' : 'Owner space'}</strong></div><div class="topbar-right"><span class="access-badge">${icon(guest ? 'book' : 'lock')}${guest ? 'Guest view' : 'Owner view'}</span>${!guest ? '<button class="view-button" data-action="guest">Guest view ↗</button>' : state.role === 'owner' ? '<button class="view-button" data-action="owner">Back to owner ↗</button>' : ''}</div></header><div class="page-content"><div class="page-heading"><div><p class="eyebrow">${guest ? 'THE DOOR IS OPEN' : 'IT\'S GOOD TO BE HOME'}</p><h1>${title}<span class="title-dot">.</span></h1></div><span class="date-label">${new Date().toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'})}</span></div>${!guest ? `<div class="demo-banner">${icon('info')} <span><strong>Room to imagine.</strong> You're trying mock devices. Nothing here controls the real house.</span><span class="demo-pill">DEMO HOME</span></div>` : ''}${guest ? guidePage(true) : state.tab === 'overview' ? overview() : state.tab === 'maintenance' ? maintenancePage() : state.tab === 'systems' ? systemsPage() : state.tab === 'guide' ? guidePage(false) : integrationsPage()}<footer><span>${icon('home')} A little home for everything about the house.</span><span>Made for everyday living.</span></footer></div></main>`;
   const heading = document.querySelector('main h1');
   heading.id = 'main-heading';
   heading.tabIndex = -1;
@@ -374,7 +446,7 @@ document.addEventListener('click', async event => {
     const task = state.taskItems.find(item => item.id === button.dataset.editTask);
     state.editingTask = task.id;
     state.taskDraft = {title:task.title, detail:task.detail, due_date:task.due_date ?? '', repeat_mode:task.repeat_mode ?? '',
-      repeat_interval:task.repeat_interval ?? 1, repeat_unit:task.repeat_unit ?? 'days'};
+      repeat_interval:task.repeat_interval ?? 1, repeat_unit:task.repeat_unit ?? 'days', system_id:task.system_id};
     render();
     document.querySelector('#task-title').focus();
   }
@@ -388,6 +460,35 @@ document.addEventListener('click', async event => {
     toast(`To-do completed · next due ${taskDate(next.due_date)}`);
   });
   if (button.dataset.action === 'cancel-task') { resetTaskForm(); render(); }
+  if (button.dataset.systemCategory !== undefined) {
+    state.systemCategory = button.dataset.systemCategory; render();
+  }
+  if (button.dataset.editSystem) {
+    const system = state.systems.find(item => item.id === button.dataset.editSystem);
+    state.editingSystem = system.id;
+    state.systemDraft = Object.fromEntries(['name','category', ...systemDetails.map(([field]) => field)].map(field => [field, system[field]]));
+    render(); document.querySelector('#system-field-name').focus();
+  }
+  if (button.dataset.action === 'cancel-system') { resetSystemForm(); render(); }
+  if (button.dataset.deleteSystem) {
+    const system = state.systems.find(item => item.id === button.dataset.deleteSystem);
+    if (confirm(`Remove “${system.name}” from your directory? Any linked to-dos will stay on your checklist.`)) await runChange(async () => {
+      await api(`/systems/${system.id}`,'DELETE',{});
+      state.systems = state.systems.filter(item => item.id !== system.id);
+      if (state.editingSystem === system.id) resetSystemForm();
+      if (state.taskDraft.system_id === system.id) state.taskDraft.system_id = '';
+      await loadTasks(); toast('System removed');
+    });
+  }
+  if (button.dataset.systemTask) {
+    if (state.editingTask) resetTaskForm();
+    state.taskDraft.system_id = button.dataset.systemTask;
+    state.tab = 'maintenance'; render(); document.querySelector('#task-title').focus();
+  }
+  if (button.dataset.showSystem) {
+    state.systemCategory = ''; state.systemSearch = '';
+    state.tab = 'systems'; render(`#system-${CSS.escape(button.dataset.showSystem)}`);
+  }
   if (button.dataset.deleteTask) {
     const task = state.taskItems.find(item => item.id === button.dataset.deleteTask);
     if (confirm(`Remove “${task.title}” from your house to-dos?`)) await runChange(async () => {
@@ -409,7 +510,7 @@ document.addEventListener('click', async event => {
     history.replaceState({},'',state.view === 'guest' ? '/guest' : '/owner'); render('#main-heading'); window.scrollTo(0,0);
   }
   if (button.dataset.action === 'logout') await runChange(async () => {
-    await api('/logout','POST',{}); Object.assign(state, await api('/session')); state.view = 'guest'; state.tab = 'overview'; state.devices=[]; state.taskItems=[]; state.guideEditor=null; resetTaskForm(); history.replaceState({},'','/guest'); toast('Signed out. You’re in the guest view.');
+    await api('/logout','POST',{}); Object.assign(state, await api('/session')); state.view = 'guest'; state.tab = 'overview'; clearOwnerData(); history.replaceState({},'','/guest'); toast('Signed out. You’re in the guest view.');
   });
   if (button.dataset.power) await runChange(async () => {
     const device = state.devices.find(item => item.id === button.dataset.power);
@@ -442,6 +543,11 @@ document.addEventListener('change', async event => {
 document.addEventListener('input', event => {
   if (event.target.id === 'guide-source') updateGuideDraft(state.guideEditor, event.target.value);
   if (event.target.dataset.taskField) state.taskDraft[event.target.dataset.taskField] = event.target.value;
+  if (event.target.dataset.systemField) state.systemDraft[event.target.dataset.systemField] = event.target.value;
+  if (event.target.id === 'system-search') {
+    state.systemSearch = event.target.value;
+    document.querySelector('#system-results').innerHTML = systemResults();
+  }
   if (event.target.dataset.setting !== 'brightness') return;
   const reading = event.target.closest('.device-card').querySelector('.light-level');
   reading.querySelector('strong').innerHTML = `${Number(event.target.value)}<span>%</span>`;
@@ -453,12 +559,23 @@ document.addEventListener('submit', async event => {
     await publishGuide();
     return;
   }
+  if (event.target.id === 'system-form') {
+    event.preventDefault();
+    await runChange(async () => {
+      const editing = state.editingSystem;
+      const {system} = await api(editing ? `/systems/${editing}` : '/systems', editing ? 'PATCH' : 'POST', state.systemDraft);
+      state.systems = [...state.systems.filter(item => item.id !== system.id), system].sort((a,b) => a.name.localeCompare(b.name));
+      resetSystemForm(); state.systemCategory = ''; state.systemSearch = '';
+      toast(editing ? 'System updated' : 'System added');
+    });
+    return;
+  }
   if (event.target.id !== 'task-form') return;
   event.preventDefault();
   await runChange(async () => {
     const editing = state.editingTask;
     const draft = state.taskDraft;
-    const body = {title:draft.title, detail:draft.detail, due_date:draft.due_date || null, repeat_mode:draft.repeat_mode || null,
+    const body = {title:draft.title, detail:draft.detail, system_id:draft.system_id, due_date:draft.due_date || null, repeat_mode:draft.repeat_mode || null,
       repeat_interval:draft.repeat_mode ? Number(draft.repeat_interval) : null, repeat_unit:draft.repeat_mode ? draft.repeat_unit : null};
     await api(editing ? `/maintenance/${editing}` : '/maintenance', editing ? 'PATCH' : 'POST', body);
     resetTaskForm(); await loadTasks(); toast(editing ? 'To-do updated' : 'To-do added');

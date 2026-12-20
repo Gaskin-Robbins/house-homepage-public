@@ -3,7 +3,7 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOST=0.0.0.0 PORT=8765 DEMO_MODE=false DATA_DIR=/data
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && useradd --uid 10001 --create-home house && mkdir /data && chown house:house /data
-COPY --chown=house:house app.py devices.py todos.py ./
+COPY --chown=house:house app.py devices.py systems.py todos.py ./
 COPY --chown=house:house config/house.example.json config/devices.example.json ./config/
 COPY --chown=house:house static ./static
 USER house

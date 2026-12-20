@@ -21,6 +21,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from devices import MockDevices, load_device_inventory
+from systems import init_systems_db, register_systems_routes
 from todos import calendar_text, parse_due_date, roll_due_date, valid_recurrence
 
 ROOT = Path(__file__).parent
@@ -247,6 +248,9 @@ def create_app(config=None):
                             ("repeat_unit", "TEXT"), ("last_completed", "TEXT"), ("repeat_anchor", "INTEGER")):
             if field not in columns:
                 db.execute(f"ALTER TABLE tasks ADD COLUMN {field} {kind}")
+        if "system_id" not in columns:
+            db.execute("ALTER TABLE tasks ADD COLUMN system_id TEXT NOT NULL DEFAULT ''")
+        init_systems_db(db)
     attempts = []
     attempts_lock = threading.Lock()
 
@@ -257,6 +261,8 @@ def create_app(config=None):
                 return jsonify(error="Owner sign-in required."), 401
             return func(*args, **kwargs)
         return wrapped
+
+    register_systems_routes(app, database, owner_only)
 
     @app.before_request
     def protect_changes():
@@ -484,7 +490,7 @@ def create_app(config=None):
     def task_rows(db):
         db.row_factory = sqlite3.Row
         return [dict(row) for row in db.execute(
-            "SELECT id, done, title, detail, due_date, repeat_mode, repeat_interval, repeat_unit, last_completed "
+            "SELECT id, done, title, detail, due_date, repeat_mode, repeat_interval, repeat_unit, last_completed, system_id "
             "FROM tasks ORDER BY rowid")]
 
     @app.get("/api/maintenance")
@@ -507,14 +513,14 @@ def create_app(config=None):
                         headers={"Content-Disposition": 'attachment; filename="house-to-dos.ics"'})
 
     def valid_task(body, creating=False):
-        fields = {"title", "detail", "done", "due_date", "repeat_mode", "repeat_interval", "repeat_unit"}
+        fields = {"title", "detail", "done", "due_date", "repeat_mode", "repeat_interval", "repeat_unit", "system_id"}
         if not isinstance(body, dict) or not body or set(body) - fields:
             return False
         if creating and "title" not in body:
             return False
         if "done" in body and type(body["done"]) is not bool:
             return False
-        for field, limit in (("title", 160), ("detail", 500)):
+        for field, limit in (("title", 160), ("detail", 500), ("system_id", 120)):
             if field in body and (not isinstance(body[field], str) or len(body[field]) > limit):
                 return False
         if "title" in body and not body["title"].strip():
@@ -535,7 +541,7 @@ def create_app(config=None):
             db.row_factory = sqlite3.Row
             db.execute("BEGIN IMMEDIATE")
             if task_id is None:
-                current = dict(title="", detail="", done=False, due_date=None, repeat_mode=None,
+                current = dict(title="", detail="", done=False, system_id="", due_date=None, repeat_mode=None,
                                repeat_interval=None, repeat_unit=None, last_completed=None, repeat_anchor=None)
             else:
                 row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
@@ -544,10 +550,12 @@ def create_app(config=None):
                 current = dict(row)
                 del current["id"]
             changes = dict(body)
-            for field in ("title", "detail"):
+            for field in ("title", "detail", "system_id"):
                 if field in changes:
                     changes[field] = changes[field].strip()
             task = current | changes
+            if not valid_task_system(db, task["system_id"]):
+                return jsonify(error="Linked system not found."), 400
             if not valid_recurrence(task):
                 return jsonify(error=task_error), 400
             if task["repeat_mode"] == "fixed":
@@ -571,6 +579,9 @@ def create_app(config=None):
             db.execute(f"UPDATE tasks SET {', '.join(field + ' = ?' for field in task)} WHERE id = ?",
                        (*task.values(), task_id))
         return jsonify(ok=True), 200
+
+    def valid_task_system(db, system_id):
+        return not system_id or db.execute("SELECT 1 FROM systems WHERE id = ?", (system_id,)).fetchone() is not None
 
     @app.post("/api/maintenance")
     @owner_only

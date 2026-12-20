@@ -399,7 +399,7 @@ class HouseTests(unittest.TestCase):
         item = next(item for item in self.client.get('/api/maintenance').json['items'] if item['id'] == task_id)
         self.assertEqual(item, dict(id=task_id, title='Sweep both chimneys', detail='<call the host>', done=True,
                                     due_date=None, repeat_mode=None, repeat_interval=None, repeat_unit=None,
-                                    last_completed=None))
+                                    last_completed=None, system_id=''))
         self.assertEqual(self.mutate(path, {}, 'delete', csrf='wrong').status_code, 403)
         self.assertEqual(self.mutate(path, {}, 'delete').status_code, 200)
         self.assertEqual(self.mutate(path, {'done': False}, 'patch').status_code, 404)
@@ -537,7 +537,7 @@ class HouseTests(unittest.TestCase):
                 client.post('/api/login', json={'password': 'welcome-home'}, headers=headers)
                 self.assertEqual(client.get('/api/maintenance').json['items'], [
                     dict(id='existing', done=True, title='Existing to-do', detail='Saved notes', due_date=None,
-                         repeat_mode=None, repeat_interval=None, repeat_unit=None, last_completed=None)])
+                         repeat_mode=None, repeat_interval=None, repeat_unit=None, last_completed=None, system_id='')])
 
     def test_legacy_checklist_migrates_and_deletions_do_not_reappear(self):
         import sqlite3
