@@ -215,7 +215,7 @@ class HouseTests(unittest.TestCase):
             self.assertEqual(self.client.get('/api/guide').json['name'], original_name)
             self.assertFalse((private / 'house.json').exists())
 
-            result = self.mutate(base + '/publish', {'source': source})
+            result = self.mutate(base + '/publish', {'source': source, 'base': initial['base']})
             self.assertEqual(result.status_code, 200, result.json)
             self.assertEqual(json.loads((private / 'house.json').read_bytes()), draft)
             self.assertEqual(self.app.test_client().get('/api/guide').json, result.json['guide'])
@@ -228,7 +228,7 @@ class HouseTests(unittest.TestCase):
             export = self.client.get(base + '/export')
             self.assertEqual(export.headers['Content-Disposition'], 'attachment; filename="house.json"')
             self.assertEqual(export.json, draft)
-            self.assertEqual(self.mutate(base + '/publish', {'source': source}).json['revisions'], [revision])
+            self.assertEqual(self.mutate(base + '/publish', {'source': source, 'base': result.json['base']}).json['revisions'], [revision])
 
             self.app = create_app(options)
             self.client = self.app.test_client()
@@ -249,21 +249,43 @@ class HouseTests(unittest.TestCase):
         base = '/api/owner/guide'
         original = path.read_text(encoding='utf-8')
         draft = {**json.loads(original), 'name': 'Example porch house'}
+        payload = {'source': json.dumps(draft), 'base': self.client.get(base).json['base']}
         with mock.patch('app.os.access', return_value=False):
             status = self.client.get(base).json
             self.assertFalse(status['writable'])
             self.assertIn('read-only', status['warning'])
             self.assertEqual(self.client.get(base + '/export').status_code, 200)
-            result = self.mutate(base + '/publish', {'source': json.dumps(draft)})
+            result = self.mutate(base + '/publish', payload)
             self.assertEqual(result.status_code, 409)
             self.assertEqual(result.json['code'], 'read_only_guide')
         with mock.patch('app.os.replace', side_effect=PermissionError):
-            result = self.mutate(base + '/publish', {'source': json.dumps(draft)})
+            result = self.mutate(base + '/publish', payload)
             self.assertEqual(result.status_code, 409)
         self.assertEqual(path.read_text(encoding='utf-8'), original)
         self.assertEqual(list(private.iterdir()), [path])
         self.assertEqual(self.client.get(base).json['revisions'], [])
         self.assertEqual(self.client.get('/api/guide').json['name'], json.loads(original)['name'])
+
+    def test_stale_guide_draft_cannot_replace_a_newer_publication(self):
+        path = Path(self.directory.name) / 'house.json'
+        path.write_bytes((SAMPLES / 'house.example.json').read_bytes())
+        self.app = create_app({**self.config, 'HOUSE_CONFIG': path})
+        self.client = self.app.test_client()
+        self.csrf = self.client.get('/api/session').json['csrf']
+        self.login()
+        url = '/api/owner/guide'
+        initial = self.client.get(url).json
+        source = json.loads(initial['source'])
+        first = {**source, 'name': 'Example hill house'}
+        result = self.mutate(url + '/publish', {'source': json.dumps(first), 'base': initial['base']})
+        self.assertEqual(result.status_code, 200, result.json)
+        self.assertNotEqual(result.json['base'], initial['base'])
+        stale = {**source, 'name': 'Example valley house'}
+        result = self.mutate(url + '/publish', {'source': json.dumps(stale), 'base': initial['base']})
+        self.assertEqual(result.status_code, 409)
+        self.assertIn('changed since you opened it', result.json['error'])
+        self.assertEqual(json.loads(path.read_bytes()), first)
+        self.assertEqual(len(self.client.get(url).json['revisions']), 1)
 
     def test_login_csrf_rotation_and_logout_revoke_access(self):
         self.assertEqual(self.mutate('/api/login', {'password': 'wrong'}).status_code, 401)

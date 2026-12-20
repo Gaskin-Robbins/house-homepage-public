@@ -1,4 +1,5 @@
 """Local-first house homepage. Served by Waitress, not Flask's dev server."""
+import hashlib
 import hmac
 import json
 import os
@@ -131,6 +132,10 @@ def read_house_source(path):
         raise ValueError("Save the file as UTF-8.") from error
     except OSError as error:
         raise ValueError("The file could not be read. Check that it exists and is readable.") from error
+
+
+def guide_version(source):
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()
 
 
 def present_house_guide(house, timezone):
@@ -338,7 +343,7 @@ def create_app(config=None):
                 revisions = guide_revisions()
         except ValueError as error:
             return jsonify(error=str(error)), 503
-        return jsonify(source=source, writable=writable, warning=None if writable else GUIDE_READ_ONLY,
+        return jsonify(source=source, base=guide_version(source), writable=writable, warning=None if writable else GUIDE_READ_ONLY,
                        revisions=revisions)
 
     @app.post("/api/owner/guide/preview")
@@ -357,6 +362,9 @@ def create_app(config=None):
             source, parsed = guide_draft()
         except ValueError as error:
             return jsonify(error=str(error)), 400
+        base = request.get_json().get("base")
+        if not isinstance(base, str):
+            return jsonify(error="Reload the guide editor before publishing."), 400
         source = source.rstrip() + "\n"
         with guide_lock:
             if not guide_is_writable():
@@ -368,6 +376,8 @@ def create_app(config=None):
                 previous = read_house_source(current_path)
             except ValueError as error:
                 return jsonify(error=str(error)), 503
+            if base != guide_version(previous):
+                return jsonify(error="The published guide changed since you opened it. Copy your draft before reloading. You can export the latest JSON to compare."), 409
             if current_path != guide_target or source != previous:
                 try:
                     with sqlite3.connect(database) as db:
@@ -382,7 +392,7 @@ def create_app(config=None):
                     app.logger.error("Could not save the guide revision.")
                     return jsonify(error="Could not save the guide revision. Refresh to check the published guide before trying again."), 503
                 app.config["HOUSE_CONFIG"] = guide_target
-            return jsonify(source=source, guide=present_house_guide(*parsed), revisions=guide_revisions())
+            return jsonify(source=source, base=guide_version(source), guide=present_house_guide(*parsed), revisions=guide_revisions())
 
     @app.get("/api/owner/guide/revisions/<int:revision_id>")
     @owner_only

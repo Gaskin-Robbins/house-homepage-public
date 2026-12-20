@@ -241,10 +241,10 @@ async function publishGuide() {
   document.querySelector('#guide-source').readOnly = true;
   updateGuidePreview(editor);
   try {
-    const result = await api('/owner/guide/publish', 'POST', {source:editor.draft});
+    const result = await api('/owner/guide/publish', 'POST', {source:editor.draft, base:editor.base});
     if (state.guideEditor !== editor) return;
     state.guide = result.guide;
-    Object.assign(editor, {source:result.source, draft:result.source, preview:result.guide, dirty:false,
+    Object.assign(editor, {source:result.source, base:result.base, draft:result.source, preview:result.guide, dirty:false,
       revisions:result.revisions, message:'Guide published. Guests can see it now.'});
     toast(editor.message);
   } catch (error) {
