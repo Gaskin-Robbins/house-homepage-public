@@ -56,6 +56,14 @@ The guide and **Printable arrival card** share four optional fields: `arrival`, 
 
 Every supplied schedule, contact, and maintenance suggestion is a placeholder. Confirm them before relying on the guide. Set `demo_content` to `false` only after replacing the sample details. The guest guide is intentionally readable without a login by anyone who can reach this server. Owner access is password-protected on the server, not just hidden in navigation.
 
+## Home inventory (owner only)
+
+Open **Inventory** from the owner sidebar to track belongings by room, category, or tag. Set the quantity and optional purchase price per unit (USD). The totals count matching records and sum known unit prices multiplied by quantity; items without a price add no value. **Expiring warranties** shows warranties due today or within the next 30 days.
+
+Open an item to upload, preview, download, or remove receipts, manuals, and warranty documents. Supported files are PDF, PNG, JPEG, and WebP, up to 10 MiB each. An optional reverse proxy must allow at least 11 MiB per request for these uploads. The tab and all inventory APIs, including attachment URLs, require an owner session. Never add real documents in the public repository.
+
+CSV and JSON downloads contain the matching inventory records and attachment metadata, not the files themselves. For a complete backup, stop the service and back up the private `data/` directory (or the Docker `house-data` volume mounted at `/data`); items and attachment contents are stored together in `house.sqlite3`. Restarts keep changes and uploads. Two fictional examples are added only when inventory is initialized, so deleting them does not bring them back on restart.
+
 ## Keep household configuration private
 
 Keep one copy of the app code and a separate private folder or private repository for your household files and homelab overrides. Only the examples belong in this codebase. To start with a folder next to the app:
