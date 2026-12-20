@@ -324,8 +324,10 @@ class HomeAssistantAdapter:
                 self._service(entity, "turn_off")
             elif speed is not None:
                 self._service(entity, "turn_on", percentage=FAN_PERCENTAGES[speed])
+                current["speed"] = speed
             else:
                 self._service(entity, "turn_on")
+            return {**current, "on": on is not False}
         else:
             target, mode = number(changes.get("target")), changes.get("mode")
             low, high = current["target_min"], current["target_max"]

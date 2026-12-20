@@ -140,6 +140,23 @@ class HomeAssistantTests(unittest.TestCase):
         self.open.side_effect = self.fake_ha
         self.assertEqual(self.client.get('/api/devices').json['health'], 'connected')
 
+    def test_acknowledged_fan_and_switch_power_is_returned_even_when_ha_state_lags(self):
+        self.login()
+        for device, entity, on in [('switch', 'switch.plug', True), ('fan', 'fan.ceiling', False)]:
+            with self.subTest(device=device):
+                path = f'/api/devices/{device}'
+                response = self.mutate(path, {'on': on}, 'patch')
+                self.assertEqual(response.status_code, 200)
+                self.assertIs(response.json['device']['on'], on)
+                self.assertNotEqual(STATES[entity]['state'], 'on' if on else 'off')
+                reverse = self.mutate(path, {'on': not response.json['device']['on']}, 'patch')
+                self.assertIs(reverse.json['device']['on'], not on)
+                domain = entity.split('.')[0]
+                expected = ('turn_on', 'turn_off') if on else ('turn_off', 'turn_on')
+                self.assertEqual(self.calls, [(f'services/{domain}/{service}', {'entity_id': entity})
+                                              for service in expected])
+                self.calls.clear()
+
     def test_rejected_credentials_and_invalid_json_report_sanitized_unavailable_status(self):
         self.login()
         self.open.side_effect = HTTPError(f'{URL}/api/states', 401, TOKEN, {}, io.BytesIO(TOKEN.encode()))
