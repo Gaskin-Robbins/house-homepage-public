@@ -1,6 +1,7 @@
 """Local-first house homepage. Served by Waitress, not Flask's dev server."""
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -11,14 +12,18 @@ import stat
 import tempfile
 import threading
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone as utc_timezone
 from functools import wraps
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from flask import Flask, Response, jsonify, request, send_from_directory, session
+import segno
+from flask import Flask, Response, jsonify, render_template, request, send_from_directory, session
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.urls import iri_to_uri
 
 from devices import MockDevices, load_device_inventory
 from systems import init_systems_db, register_systems_routes
@@ -27,6 +32,7 @@ from todos import calendar_text, parse_due_date, roll_due_date, valid_recurrence
 ROOT = Path(__file__).parent
 DEFAULT_PORT = 8765
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+HOST_DOT_TRANSLATION = str.maketrans("\u3002\uff0e\uff61", "...")
 GUIDE_SOURCE_LIMIT = 256 * 1024
 # Each source byte may take up to six bytes when JSON-escaped, plus the wrapper and base token.
 GUIDE_REQUEST_LIMIT = GUIDE_SOURCE_LIMIT * 6 + 256
@@ -59,6 +65,65 @@ def resolve_port(value=None):
     if not 1 <= port <= 65535:
         raise ValueError("PORT must be a whole number from 1 to 65535.")
     return port
+
+
+def parse_ipv4_number(part):
+    if part[:2].lower() == "0x":
+        digits, base, pattern = part[2:], 16, r"[0-9a-fA-F]*"
+    elif len(part) > 1 and part.startswith("0"):
+        digits, base, pattern = part[1:], 8, r"[0-7]+"
+    else:
+        digits, base, pattern = part, 10, r"[0-9]+"
+    return int(digits or "0", base) if re.fullmatch(pattern, digits) else None
+
+
+def normalize_url_hostname(hostname):
+    return unicodedata.normalize("NFKC", hostname).translate(HOST_DOT_TRANSLATION)
+
+
+def valid_ipv4_or_domain(hostname):
+    parts = normalize_url_hostname(unquote(hostname)).removesuffix(".").split(".")
+    if parse_ipv4_number(parts[-1]) is None and not re.fullmatch(r"[0-9]+", parts[-1]):
+        return True
+    if len(parts) > 4:
+        return False
+    numbers = [parse_ipv4_number(part) for part in parts]
+    return (None not in numbers and all(number <= 255 for number in numbers[:-1])
+            and numbers[-1] < 256 ** (5 - len(numbers)))
+
+
+def valid_guest_url(value):
+    if not isinstance(value, str) or any(char.isspace() or ord(char) < 32 or char == "\\" for char in value):
+        return False
+    try:
+        parsed = urlsplit(value)
+        hostname = parsed.hostname
+        if (len(value.encode("utf-8")) > 500 or parsed.scheme not in {"http", "https"}
+                or not hostname or parsed.username is not None
+                or (parsed.port is not None and parsed.port <= 0)):
+            return False
+        if parsed.netloc.startswith("["):
+            if "%" in hostname:
+                return False
+            ipaddress.IPv6Address(hostname)
+            return True
+        return valid_ipv4_or_domain(hostname)
+    except ValueError:
+        return False
+
+
+def guest_url_to_uri(value):
+    if value.isascii():
+        return value
+    parts = urlsplit(value)
+    host, separator, port = parts.netloc.partition(":")
+    if not host.isascii():
+        host = ".".join(
+            label if label.isascii() else "xn--" + unicodedata.normalize("NFC", label).lower().encode("punycode").decode("ascii")
+            for label in normalize_url_hostname(host).split(".")
+        )
+        value = parts._replace(netloc=f"{host}{separator}{port}").geturl()
+    return iri_to_uri(value)
 
 
 def parse_house_source(source):
@@ -94,9 +159,15 @@ def parse_house_guide(source):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{path}.{field} must be non-empty text.")
 
+    arrival_fields = ("arrival", "parking", "checkout")
     check_object(house, "house", ("name", "tagline", "timezone", "welcome"),
                  ("demo_content", "pickup", "maintenance", "contacts"),
-                 optional=("wifi", "house_rules", "address"))
+                 optional=("wifi", "house_rules", "address", *arrival_fields, "appliance_tips", "guest_url"))
+    for field in arrival_fields:
+        if field in house and (not isinstance(house[field], str) or not house[field].strip()):
+            raise ValueError(f"{field} must be non-empty text.")
+    if "guest_url" in house and not valid_guest_url(house["guest_url"]):
+        raise ValueError("guest_url must be an absolute HTTP or HTTPS URL without credentials (up to 500 UTF-8 bytes).")
     if "wifi" in house:
         check_object(house["wifi"], "wifi", ("instructions",), optional=("network",))
         if not isinstance(house["wifi"].get("network", ""), str):
@@ -116,8 +187,8 @@ def parse_house_guide(source):
         raise ValueError("pickup.weekday must be a whole number from 0 (Monday) to 6 (Sunday).")
 
     for field, strings in (("maintenance", ("title", "text")), ("contacts", ("name", "role", "detail")),
-                           ("house_rules", ("title", "text"))):
-        items = house.get(field, [] if field == "house_rules" else None)
+                           ("house_rules", ("title", "text")), ("appliance_tips", ("title", "text"))):
+        items = house.get(field, [] if field in ("house_rules", "appliance_tips") else None)
         if not isinstance(items, list):
             raise ValueError(f"{field} must be a list.")
         for index, item in enumerate(items, start=1):
@@ -321,15 +392,37 @@ def create_app(config=None):
         session.clear()
         return jsonify(ok=True)
 
-    @app.get("/api/guide")
-    def guide():
+    def read_guide():
         try:
             with guide_lock:
-                return jsonify(load_house_guide(app.config["HOUSE_CONFIG"]))
+                return load_house_guide(app.config["HOUSE_CONFIG"])
         except ValueError as error:
             message = f"Check {Path(app.config['HOUSE_CONFIG']).name}: {error}"
             app.logger.warning("%s", message)
-            return jsonify(error=message, code="invalid_house_guide"), 503
+            raise ValueError(message) from None
+
+    @app.get("/api/guide")
+    def guide():
+        try:
+            return jsonify(read_guide())
+        except ValueError as error:
+            return jsonify(error=str(error), code="invalid_house_guide"), 503
+
+    @app.get("/guest/card")
+    def arrival_card():
+        try:
+            house = read_guide()
+        except ValueError as error:
+            return render_template("arrival-card.html", error=str(error)), 503
+        guest_url = house.get("guest_url", request.url_root + "guest")
+        try:
+            guest_url = guest_url_to_uri(guest_url)
+            qr = segno.make_qr(guest_url).svg_data_uri(light="#fff")
+        except segno.DataOverflowError:
+            return render_template("arrival-card.html", error="The guide URL is too long. Ask your host to set a shorter guest_url."), 503
+        except ValueError:
+            return render_template("arrival-card.html", error="The guide URL could not be encoded. Ask your host to check guest_url."), 503
+        return render_template("arrival-card.html", house=house, guest_url=guest_url, qr=qr)
 
     def guide_is_writable():
         return (guide_target.parent.is_dir() and os.access(guide_target.parent, os.W_OK | os.X_OK)

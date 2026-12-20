@@ -5,6 +5,13 @@
   "demo_content": true,
   "pickup": {"weekday": 2, "time": "7:00 AM", "bins": "Trash + recycling", "instructions": "Roll both bins to the curb the evening before. Leave a little space between them, and bring them back after collection."},
   "welcome": "We're glad you're here. A few little things to help you settle in and feel at home.",
+  "arrival": "Check in with your host before you set off. When you arrive, come to the front porch and ring the bell.",
+  "parking": "Use the marked guest space in the driveway. Leave the gate and sidewalk clear.",
+  "checkout": "Before you leave, close the windows, turn off the lights and let your host know you've headed out.",
+  "appliance_tips": [
+    {"title": "Dishwasher", "text": "Use one dishwasher tablet and select the normal cycle."},
+    {"title": "Washer", "text": "The quick cycle works for a small load. Ask your host where to find detergent."}
+  ],
   "wifi": {"network": "", "instructions": "Ask your host for the guest network name and password. Keep connection details private."},
   "address": "",
   "house_rules": [

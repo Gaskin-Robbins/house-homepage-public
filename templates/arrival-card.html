@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Guest arrival card{% if house %} · {{ house.name }}{% endif %}</title>
+    <link rel="icon" href="{{ url_for('static', filename='house-icon.svg') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='arrival-card.css') }}">
+    <script src="{{ url_for('static', filename='arrival-card.js') }}" defer></script>
+  </head>
+  <body>
+    <nav class="toolbar" aria-label="Arrival card">
+      <a href="{{ url_for('index') }}">← Back to guest guide</a>
+      {% if not error %}<button id="print-card" type="button">Print / Save as PDF</button>{% endif %}
+    </nav>
+    <main class="arrival-card">
+      {% if error %}
+      <h1>Arrival card unavailable</h1>
+      <p>{{ error }}</p>
+      {% else %}
+      <header class="card-header">
+        <div class="card-heading">
+          <p class="eyebrow">{{ house.name }}</p>
+          <h1>Guest arrival card</h1>
+          <p>The essentials for coming, staying, and heading home.</p>
+        </div>
+        <div class="card-qr">
+          <img src="{{ qr }}" width="128" height="128" alt="QR code for the guest guide">
+          <strong>Scan for the full guide</strong>
+          <a href="{{ guest_url }}">{{ guest_url }}</a>
+        </div>
+      </header>
+      {% if house.demo_content %}
+      <p class="sample-notice"><strong>Sample card.</strong> Confirm these details with your host before your stay.</p>
+      {% endif %}
+      <div class="card-sections">
+        {% for key, label in [('arrival', 'Arrival'), ('parking', 'Parking'), ('checkout', 'Checkout')] %}
+        <section>
+          <h2>{{ label }}</h2>
+          <p>{{ house.get(key, 'Ask your host for details before your stay.') }}</p>
+        </section>
+        {% endfor %}
+        <section>
+          <h2>Appliance quick tips</h2>
+          {% for tip in house.get('appliance_tips', []) %}
+          <p><strong>{{ tip.title }}:</strong> {{ tip.text }}</p>
+          {% else %}
+          <p>Ask your host for help using the appliances.</p>
+          {% endfor %}
+        </section>
+      </div>
+      {% endif %}
+    </main>
+  </body>
+</html>

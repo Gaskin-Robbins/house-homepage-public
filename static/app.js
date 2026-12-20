@@ -104,16 +104,27 @@ function overview() {
   const devices = state.devices.filter(device => !state.room || state.room === device.room);
   return `${hero(false)}<div class="stats"><div>${icon('light')}<strong>${lights} lights on</strong><span>A little glow</span></div><div>${icon('climate')}<strong>${climate ? `${climate.temperature}° inside` : 'No thermostat'}</strong><span>${climate ? 'Mock reading' : 'No mock temperature'}</span></div><div>${icon('shield')}<strong>Just a demo</strong><span>No real devices connected</span></div></div><section class="scenes-section"><div class="section-heading"><div><h2>Set the mood</h2><p>A small change for the whole house.</p></div><span class="subtle-label">QUICK SCENES</span></div><div class="scenes"><button data-scene="morning"><span class="scene-icon morning">${icon('sun')}</span><span><strong>Good morning</strong><small>Indoor lights 80% · outside off · AC 72°F Auto · fan off</small></span>${icon('arrow')}</button><button data-scene="evening"><span class="scene-icon evening">${icon('moon')}</span><span><strong>Cozy evening</strong><small>All lights 45% · AC 72°F Auto · fan off</small></span>${icon('arrow')}</button><button data-scene="away"><span class="scene-icon away">${icon('leaf')}</span><span><strong>Heading out</strong><small>Lights &amp; fan off · AC 78°F Auto</small></span>${icon('arrow')}</button></div></section><div class="dashboard-bottom"><section class="rooms-section"><div class="section-heading"><div><h2>Around the house <span class="count">${devices.length}</span></h2><p>All your everyday comforts.</p></div><span class="status-dot">Demo devices</span></div><div class="room-tabs" role="group" aria-label="Filter devices by room">${rooms.map((room, index) => `<button data-room="${index}" class="${state.room === room ? 'selected' : ''}" aria-pressed="${state.room === room}">${room ? escape(room) : 'All rooms'}</button>`).join('')}</div><div class="devices">${devices.map(deviceCard).join('') || '<p class="muted">No mock devices configured.</p>'}</div></section><aside class="right-rail">${pickupCard(true)}<article class="card house-note"><span class="note-icon">${icon('tool')}</span><p class="eyebrow">A NEW CHAPTER</p><h3>Good things take<br>a little time.</h3><p class="muted small">An old house, a fresh start. Keep the next little jobs in one place.</p><button class="text-button" data-nav="maintenance">House to-dos ${icon('arrow')}</button></article><button class="guest-link" data-action="guest">${icon('book')} Take a peek at the guest guide ${icon('arrow')}</button></aside></div>`;
 }
+const staySections = [['arrival','Arrival'],['parking','Parking'],['checkout','Checkout'],['appliance-tips','Appliance quick tips']];
+const guideSections = [...staySections,['pickup','Trash pickup'],['wifi','Wi-Fi'],['rules','House rules'],['care','House care'],['contacts','Contacts']];
 function guidePage(guest, guide = state.guide, preview = false) {
   if (!guest) return guideEditorPage();
   const notes = items => items.map((item,index) => `<article class="guide-item"><span class="number">${String(index+1).padStart(2,'0')}</span><div><h3>${escape(item.title)}</h3><p>${escape(item.text)}</p></div></article>`).join('');
   const rules = guide.house_rules || [];
   return `<div class="guest-guide">
-    ${guide.demo_content ? `<div class="guide-notice">${icon('info')}<p><strong>Sample guide — confirm with your host.</strong><br>Pickup, house rules and contacts are examples, not verified house details.</p></div>` : ''}
+    ${guide.demo_content ? `<div class="guide-notice">${icon('info')}<p><strong>Sample guide — confirm with your host.</strong><br>The information below is an example, not verified house details.</p></div>` : ''}
     ${preview ? '' : `<nav class="guide-shortcuts" aria-label="Find guest information">
-      ${[['pickup','Trash pickup'],['wifi','Wi-Fi'],['rules','House rules'],['care','House care'],['contacts','Contacts']].map(([id,label]) => `<a href="/guest#guest-${id}">${label}</a>`).join('')}
+      ${guideSections.map(([id,label]) => `<a href="/guest#guest-${id}">${label}</a>`).join('')}
     </nav>`}
     ${hero(true, guide)}
+    ${preview ? '' : `<a class="arrival-card-link" href="/guest/card">${icon('book')} Printable arrival card ${icon('arrow')}</a>`}
+    <div class="stay-details">
+      ${staySections.map(([id,label]) => `<section class="card guest-essentials" aria-labelledby="guest-${id}">
+        <h2 id="guest-${id}" tabindex="-1">${label}</h2>
+        ${id === 'appliance-tips'
+          ? (guide.appliance_tips?.length ? notes(guide.appliance_tips) : '<p>Ask your host for help using the appliances.</p>')
+          : `<p>${escape(guide[id] || 'Ask your host for details before your stay.')}</p>`}
+      </section>`).join('')}
+    </div>
     <div class="guide-columns"><section>
       <section aria-labelledby="guest-pickup"><h2 id="guest-pickup" tabindex="-1">Trash pickup</h2>${pickupCard(false, guide)}</section>
       <section class="guide-section card guest-essentials" aria-labelledby="guest-wifi"><h2 id="guest-wifi" tabindex="-1">Wi-Fi</h2>
@@ -603,7 +614,7 @@ async function init() {
   try {
     const [session,guide] = await Promise.all([api('/session'),api('/guide')]); Object.assign(state,session); state.guide=guide;
     if (state.role === 'owner') { await loadOwner(); state.view=location.pathname === '/guest' ? 'guest' : 'owner'; restoreOwnerLocation(); }
-    const guideTarget = /^#guest-(pickup|wifi|rules|care|contacts)$/.test(location.hash) ? location.hash.slice(1) : '';
+    const guideTarget = guideSections.some(([id]) => location.hash === `#guest-${id}`) ? location.hash.slice(1) : '';
     if (guideTarget) state.view = 'guest';
     render();
     if (guideTarget) {
