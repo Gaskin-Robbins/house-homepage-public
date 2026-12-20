@@ -156,14 +156,32 @@ class SystemsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with sqlite3.connect(Path(directory) / 'house.sqlite3') as db:
                 db.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY, done INTEGER NOT NULL, title TEXT, detail TEXT)")
-                db.execute("INSERT INTO tasks VALUES ('filter', 1, 'Custom filter task', 'Custom notes')")
+                db.execute("INSERT INTO tasks VALUES ('filter', 1, 'Check the HVAC filter', 'Example task · Replace as needed')")
             self.config['DATA_DIR'] = directory
             self.start_app()
             self.login()
             self.assertEqual(self.tasks(), {'filter': {
-                'id': 'filter', 'title': 'Custom filter task', 'detail': 'Custom notes', 'done': True, 'system_id': 'hvac-main',
+                'id': 'filter', 'title': 'Check the HVAC filter', 'detail': 'Example task · Replace as needed',
+                'done': True, 'system_id': 'hvac-main',
             }})
             self.assertEqual(self.mutate('PATCH', '/api/maintenance/filter', {'system_id': ''}).status_code, 200)
             self.start_app()
             self.login()
             self.assertEqual(self.tasks()['filter']['system_id'], '')
+
+    def test_migration_leaves_repurposed_filter_unlinked(self):
+        for title, detail in (
+            ('Custom filter task', 'Example task · Replace as needed'),
+            ('Check the HVAC filter', 'Custom notes'),
+        ):
+            with self.subTest(title=title, detail=detail), tempfile.TemporaryDirectory() as directory:
+                with sqlite3.connect(Path(directory) / 'house.sqlite3') as db:
+                    db.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY, done INTEGER NOT NULL, title TEXT, detail TEXT)")
+                    db.execute("INSERT INTO tasks VALUES ('filter', 1, ?, ?)", (title, detail))
+                self.config['DATA_DIR'] = directory
+                self.start_app()
+                self.login()
+                self.assertIn('hvac-main', self.systems())
+                self.assertEqual(self.tasks(), {'filter': {
+                    'id': 'filter', 'title': title, 'detail': detail, 'done': True, 'system_id': '',
+                }})

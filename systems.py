@@ -35,7 +35,9 @@ def init_systems_db(db):
     )""")
     db.executemany(f"INSERT INTO systems (id, {', '.join(FIELD_LIMITS)}) VALUES ({', '.join('?' for _ in range(len(FIELD_LIMITS) + 1))})",
                    EXAMPLES)
-    db.execute("UPDATE tasks SET system_id = 'hvac-main' WHERE id = 'filter' AND system_id = ''")
+    db.execute("""UPDATE tasks SET system_id = 'hvac-main'
+                  WHERE id = 'filter' AND system_id = '' AND title = 'Check the HVAC filter'
+                  AND detail = 'Example task · Replace as needed'""")
 
 
 def validate_system(body, creating=False):
