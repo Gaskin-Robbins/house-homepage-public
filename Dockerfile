@@ -6,6 +6,7 @@ RUN pip install --no-cache-dir -r requirements.txt && useradd --uid 10001 --crea
 COPY --chown=house:house app.py devices.py systems.py todos.py ./
 COPY --chown=house:house config/house.example.json config/devices.example.json ./config/
 COPY --chown=house:house static ./static
+COPY --chown=house:house templates ./templates
 USER house
 EXPOSE 8765
 HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\") or 8765}/healthz', timeout=2)"

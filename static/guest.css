@@ -12,6 +12,11 @@
 .guest-guide .guest-essentials h3{margin-bottom:8px}
 .guest-guide .guest-essentials p{font-size:14px;overflow-wrap:anywhere}
 .guest-guide .guest-essentials p+p{margin-top:10px}
+.guest-guide .arrival-card-link{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-top:16px;padding:8px 14px;border:1px solid var(--border);border-radius:10px;background:var(--sage);font-weight:600}
+.guest-guide .arrival-card-link .icon{width:16px;height:16px}
+.guest-guide .stay-details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:16px 0 24px}
+.guest-guide .stay-details h2{margin-bottom:10px}
+.guest-guide .stay-details .guide-item{padding:12px 0;margin-bottom:0}
 .guest-guide .contacts-card h2{margin:12px 0 8px}
 .guest-guide .contact p,.guest-guide .contact strong,.guest-guide .contact span{overflow-wrap:anywhere}
 .guest-guide .contact a{display:inline-flex;align-items:center;min-height:44px;font-size:14px;font-weight:600;overflow-wrap:anywhere}
@@ -23,6 +28,7 @@
   .guest-guide .hero p{font-size:13px;max-width:none}
   .guest-guide .hero-copy{position:relative;z-index:1;width:100%}
   .guest-guide .hero h2{font-size:32px}
+  .guest-guide .stay-details{grid-template-columns:minmax(0,1fr)}
   .guest-guide .hero .house-art{opacity:.16}
   .guest-guide .hero .eyebrow,.guest-guide .hero-note{font-size:10px}
   .guest-guide .guide-notice,.guest-guide .guide-item p,.guest-guide .contacts-card>.small{font-size:14px}

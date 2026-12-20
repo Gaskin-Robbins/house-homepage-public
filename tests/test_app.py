@@ -1,12 +1,17 @@
 import json
+import re
 import sqlite3
 import tempfile
 import unittest
 import zoneinfo
 from datetime import date, datetime, timezone
+from html import unescape
 from pathlib import Path
-
 from unittest import mock
+from urllib.parse import unquote
+from xml.etree import ElementTree
+
+import segno
 
 from app import DEFAULT_PORT, GUIDE_SOURCE_LIMIT, config_path, create_app, resolve_port
 from devices import MockDevices
@@ -134,6 +139,16 @@ class HouseTests(unittest.TestCase):
             ({'house_rules': [{'title': 'Quiet hours'}]}, 'house_rules entry 1.text'),
             ({'house_rules': 'Not a list'}, 'house_rules'),
             ({'address': 42}, 'address'),
+            ({'arrival': None}, 'arrival'),
+            ({'parking': '  '}, 'parking'),
+            ({'checkout': []}, 'checkout'),
+            ({'appliance_tips': 'Not a list'}, 'appliance_tips'),
+            ({'appliance_tips': [{'title': 'Washer'}]}, 'appliance_tips entry 1.text'),
+            ({'guest_url': '/guest'}, 'guest_url'),
+            ({'guest_url': 'javascript:alert(1)'}, 'guest_url'),
+            ({'guest_url': 'https://example.org@example.org/guest'}, 'guest_url'),
+            ({'guest_url': 'https://example.org:invalid/guest'}, 'guest_url'),
+            ({'guest_url': 'https://example.org/' + 'a' * 500}, 'guest_url'),
         ):
             with self.subTest(field=field, override=override):
                 path.write_text(json.dumps({**sample, **override}), encoding='utf-8')
@@ -168,6 +183,66 @@ class HouseTests(unittest.TestCase):
         self.assertEqual(guide.status_code, 200)
         for field, value in essentials.items():
             self.assertEqual(guide.json[field], value)
+
+    def test_arrival_card_and_guide_share_optional_stay_details(self):
+        path = Path(self.directory.name) / 'house.json'
+        house = json.loads(self.app.config['HOUSE_CONFIG'].read_text(encoding='utf-8'))
+        self.app.config['HOUSE_CONFIG'] = path
+        fields = ('arrival', 'parking', 'checkout', 'appliance_tips', 'guest_url')
+        for field in fields:
+            house.pop(field, None)
+        path.write_text(json.dumps(house), encoding='utf-8')
+        guide = self.client.get('/api/guide')
+        self.assertEqual(guide.status_code, 200)
+        self.assertTrue(all(field not in guide.json for field in fields))
+        card = self.client.get('/guest/card')
+        self.assertEqual(card.status_code, 200)
+        self.assertIn('Ask your host for details', card.text)
+        self.assertIn('Ask your host for help using the appliances', card.text)
+
+        stay = {'arrival': 'Ring the bell & wait.', 'parking': 'Use the marked space.',
+                'checkout': 'Close the windows.',
+                'appliance_tips': [{'title': 'Dryer', 'text': 'Clean the filter after use.'}]}
+        path.write_text(json.dumps({**house, **stay}), encoding='utf-8')
+        guide = self.client.get('/api/guide')
+        for field in stay:
+            self.assertEqual(guide.json[field], stay[field])
+        card = self.client.get('/guest/card')
+        self.assertEqual(card.status_code, 200)
+        self.assertNotIn('Set-Cookie', card.headers)
+        for text in ('Guest arrival card', 'Print / Save as PDF', 'Sample card.', 'Arrival', 'Parking',
+                     'Checkout', 'Appliance quick tips', 'Ring the bell &amp; wait.', 'Use the marked space.',
+                     'Close the windows.', 'Dryer', 'Clean the filter after use.'):
+            self.assertIn(text, card.text)
+
+        path.write_text(json.dumps({**house, 'arrival': {'code': 'Never return this'}}), encoding='utf-8')
+        card = self.client.get('/guest/card')
+        self.assertEqual(card.status_code, 503)
+        self.assertIn('arrival must be non-empty text', card.text)
+        self.assertNotIn('Never return this', card.text)
+
+    def test_arrival_card_qr_uses_guide_url_override_or_request_origin(self):
+        path = Path(self.directory.name) / 'house.json'
+        house = json.loads(self.app.config['HOUSE_CONFIG'].read_text(encoding='utf-8'))
+        self.app.config['HOUSE_CONFIG'] = path
+        house.pop('guest_url', None)
+        for override, expected in (
+            (None, 'https://house.example.org:9443/guest'),
+            ('https://stay.example.org/guest?from=card&lang=en', 'https://stay.example.org/guest?from=card&lang=en'),
+        ):
+            with self.subTest(override=override):
+                if override:
+                    house['guest_url'] = override
+                path.write_text(json.dumps(house), encoding='utf-8')
+                card = self.client.get('/guest/card', base_url='https://house.example.org:9443')
+                self.assertEqual(card.status_code, 200)
+                self.assertIn(f'href="{expected.replace("&", "&amp;")}"', card.text)
+                match = re.search(r'<img src="(data:image/svg\+xml[^"]+)"', card.text)
+                self.assertIsNotNone(match)
+                uri = unescape(match[1])
+                svg = ElementTree.fromstring(unquote(uri.split(',', 1)[1]))
+                self.assertEqual(svg.tag, '{http://www.w3.org/2000/svg}svg')
+                self.assertEqual(uri, segno.make_qr(expected).svg_data_uri(light="#fff"))
 
     def test_house_guide_rejects_duplicate_fields(self):
         path = Path(self.directory.name) / 'house.json'

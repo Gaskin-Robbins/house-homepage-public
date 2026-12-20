@@ -14,9 +14,11 @@ import time
 from datetime import datetime, timedelta, timezone as utc_timezone
 from functools import wraps
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from flask import Flask, Response, jsonify, request, send_from_directory, session
+import segno
+from flask import Flask, Response, jsonify, render_template, request, send_from_directory, session
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -61,6 +63,18 @@ def resolve_port(value=None):
     return port
 
 
+def valid_guest_url(value):
+    if not isinstance(value, str) or any(char.isspace() or ord(char) < 32 or char == "\\" for char in value):
+        return False
+    try:
+        parsed = urlsplit(value)
+        return (len(value.encode("utf-8")) <= 500 and parsed.scheme in {"http", "https"}
+                and bool(parsed.hostname) and parsed.username is None
+                and (parsed.port is None or parsed.port > 0))
+    except ValueError:
+        return False
+
+
 def parse_house_source(source):
     class GuideObject(dict):
         def __init__(self, pairs):
@@ -94,9 +108,15 @@ def parse_house_guide(source):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{path}.{field} must be non-empty text.")
 
+    arrival_fields = ("arrival", "parking", "checkout")
     check_object(house, "house", ("name", "tagline", "timezone", "welcome"),
                  ("demo_content", "pickup", "maintenance", "contacts"),
-                 optional=("wifi", "house_rules", "address"))
+                 optional=("wifi", "house_rules", "address", *arrival_fields, "appliance_tips", "guest_url"))
+    for field in arrival_fields:
+        if field in house and (not isinstance(house[field], str) or not house[field].strip()):
+            raise ValueError(f"{field} must be non-empty text.")
+    if "guest_url" in house and not valid_guest_url(house["guest_url"]):
+        raise ValueError("guest_url must be an absolute HTTP or HTTPS URL without credentials (up to 500 UTF-8 bytes).")
     if "wifi" in house:
         check_object(house["wifi"], "wifi", ("instructions",), optional=("network",))
         if not isinstance(house["wifi"].get("network", ""), str):
@@ -116,8 +136,8 @@ def parse_house_guide(source):
         raise ValueError("pickup.weekday must be a whole number from 0 (Monday) to 6 (Sunday).")
 
     for field, strings in (("maintenance", ("title", "text")), ("contacts", ("name", "role", "detail")),
-                           ("house_rules", ("title", "text"))):
-        items = house.get(field, [] if field == "house_rules" else None)
+                           ("house_rules", ("title", "text")), ("appliance_tips", ("title", "text"))):
+        items = house.get(field, [] if field in ("house_rules", "appliance_tips") else None)
         if not isinstance(items, list):
             raise ValueError(f"{field} must be a list.")
         for index, item in enumerate(items, start=1):
@@ -321,15 +341,34 @@ def create_app(config=None):
         session.clear()
         return jsonify(ok=True)
 
-    @app.get("/api/guide")
-    def guide():
+    def read_guide():
         try:
             with guide_lock:
-                return jsonify(load_house_guide(app.config["HOUSE_CONFIG"]))
+                return load_house_guide(app.config["HOUSE_CONFIG"])
         except ValueError as error:
             message = f"Check {Path(app.config['HOUSE_CONFIG']).name}: {error}"
             app.logger.warning("%s", message)
-            return jsonify(error=message, code="invalid_house_guide"), 503
+            raise ValueError(message) from None
+
+    @app.get("/api/guide")
+    def guide():
+        try:
+            return jsonify(read_guide())
+        except ValueError as error:
+            return jsonify(error=str(error), code="invalid_house_guide"), 503
+
+    @app.get("/guest/card")
+    def arrival_card():
+        try:
+            house = read_guide()
+        except ValueError as error:
+            return render_template("arrival-card.html", error=str(error)), 503
+        guest_url = house.get("guest_url", request.url_root + "guest")
+        try:
+            qr = segno.make_qr(guest_url).svg_data_uri(light="#fff")
+        except segno.DataOverflowError:
+            return render_template("arrival-card.html", error="The guide URL is too long. Ask your host to set a shorter guest_url."), 503
+        return render_template("arrival-card.html", house=house, guest_url=guest_url, qr=qr)
 
     def guide_is_writable():
         return (guide_target.parent.is_dir() and os.access(guide_target.parent, os.W_OK | os.X_OK)
