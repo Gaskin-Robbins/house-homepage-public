@@ -103,6 +103,8 @@ def valid_guest_url(value):
                 or (parsed.port is not None and parsed.port <= 0)):
             return False
         if parsed.netloc.startswith("["):
+            if "%" in hostname:
+                return False
             ipaddress.IPv6Address(hostname)
             return True
         return valid_ipv4_or_domain(hostname)

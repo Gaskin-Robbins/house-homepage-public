@@ -150,6 +150,8 @@ class HouseTests(unittest.TestCase):
             ({'guest_url': 'https://example.org:invalid/guest'}, 'guest_url'),
             ({'guest_url': 'http://999.0.0.1/guest'}, 'guest_url'),
             ({'guest_url': 'http://[v1.example]/guest'}, 'guest_url'),
+            ({'guest_url': 'http://[fe80::1%example]/guest'}, 'guest_url'),
+            ({'guest_url': 'http://[fe80::1%25example]/guest'}, 'guest_url'),
             ({'guest_url': 'https://example.org/' + 'a' * 500}, 'guest_url'),
         ):
             with self.subTest(field=field, override=override):
