@@ -17,6 +17,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Flask, jsonify, request, send_from_directory, session
+from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from devices import MockDevices, load_device_inventory
@@ -24,7 +25,9 @@ from devices import MockDevices, load_device_inventory
 ROOT = Path(__file__).parent
 DEFAULT_PORT = 8765
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
-GUIDE_REQUEST_LIMIT = 256 * 1024
+GUIDE_SOURCE_LIMIT = 256 * 1024
+# Each source byte may take up to six bytes when JSON-escaped, plus the wrapper and base token.
+GUIDE_REQUEST_LIMIT = GUIDE_SOURCE_LIMIT * 6 + 256
 GUIDE_READ_ONLY = "The house configuration is read-only. Export the guide to edit it on the host."
 
 
@@ -323,7 +326,8 @@ def create_app(config=None):
         if not isinstance(source, str):
             raise ValueError("Expected the guide as JSON text.")
         try:
-            source.encode("utf-8")
+            if len(source.encode("utf-8")) > GUIDE_SOURCE_LIMIT:
+                raise RequestEntityTooLarge()
         except UnicodeEncodeError as error:
             raise ValueError("Use valid UTF-8 text.") from error
         return source, parse_house_guide(source)
@@ -365,7 +369,7 @@ def create_app(config=None):
         base = request.get_json().get("base")
         if not isinstance(base, str):
             return jsonify(error="Reload the guide editor before publishing."), 400
-        source = source.rstrip() + "\n"
+        source = source.replace("\r\n", "\n").replace("\r", "\n")
         with guide_lock:
             if not guide_is_writable():
                 return jsonify(error=GUIDE_READ_ONLY, code="read_only_guide"), 409

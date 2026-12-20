@@ -8,7 +8,7 @@ from pathlib import Path
 
 from unittest import mock
 
-from app import DEFAULT_PORT, config_path, create_app, resolve_port
+from app import DEFAULT_PORT, GUIDE_SOURCE_LIMIT, config_path, create_app, resolve_port
 from devices import MockDevices
 
 
@@ -287,6 +287,28 @@ class HouseTests(unittest.TestCase):
         self.assertIn('changed since you opened it', result.json['error'])
         self.assertEqual(json.loads(path.read_bytes()), first)
         self.assertEqual(len(self.client.get(url).json['revisions']), 1)
+
+    def test_preview_and_publish_share_the_guide_source_size_limit(self):
+        path = Path(self.directory.name) / 'house.json'
+        path.write_bytes((SAMPLES / 'house.example.json').read_bytes())
+        self.app = create_app({**self.config, 'HOUSE_CONFIG': path})
+        self.client = self.app.test_client()
+        self.csrf = self.client.get('/api/session').json['csrf']
+        self.login()
+        url = '/api/owner/guide'
+        initial = self.client.get(url).json
+        draft = {**json.loads(initial['source']), 'welcome': ''}
+        remaining = GUIDE_SOURCE_LIMIT - len(json.dumps(draft, ensure_ascii=False).encode('utf-8'))
+        draft['welcome'] = 'é' * (remaining // 2) + 'a' * (remaining % 2)
+        source = json.dumps(draft, ensure_ascii=False)
+        self.assertEqual(len(source.encode('utf-8')), GUIDE_SOURCE_LIMIT)
+        for action, metadata in [('preview', {}), ('publish', {'base': initial['base']})]:
+            with self.subTest(action=action):
+                oversize = self.mutate(f'{url}/{action}', {'source': source + ' ', **metadata})
+                self.assertEqual(oversize.status_code, 413)
+                result = self.mutate(f'{url}/{action}', {'source': source, **metadata})
+                self.assertEqual(result.status_code, 200, result.json)
+        self.assertEqual(self.client.get(url + '/export').get_data(as_text=True), source)
 
     def test_failed_guide_revision_commit_restores_publication_and_allows_retry(self):
         class FailingCommit(sqlite3.Connection):
