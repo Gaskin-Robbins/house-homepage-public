@@ -1,8 +1,11 @@
 [
-  {"id": "living-lamp", "name": "Reading lamp", "room": "Living room", "kind": "light"},
-  {"id": "climate", "name": "Downstairs AC", "room": "Living room", "kind": "climate"},
+  {"id": "living-lamp", "name": "Reading lamp", "room": "Living room", "kind": "light", "entity_id": "light.example_reading_lamp"},
+  {"id": "climate", "name": "Downstairs AC", "room": "Living room", "kind": "climate", "entity_id": "climate.example_thermostat"},
   {"id": "kitchen-lights", "name": "Pendant lights", "room": "Kitchen", "kind": "light"},
   {"id": "porch-light", "name": "Porch light", "room": "Outside", "kind": "light"},
   {"id": "bedroom-lamp", "name": "Bedside lamp", "room": "Bedroom", "kind": "light"},
-  {"id": "office-fan", "name": "Ceiling fan", "room": "Office", "kind": "fan"}
+  {"id": "office-fan", "name": "Ceiling fan", "room": "Office", "kind": "fan", "entity_id": "fan.example_ceiling_fan"},
+  {"id": "morning", "name": "Good morning", "room": "Whole house", "kind": "scene", "entity_id": "scene.example_morning"},
+  {"id": "evening", "name": "Cozy evening", "room": "Whole house", "kind": "scene", "entity_id": "scene.example_evening"},
+  {"id": "away", "name": "Heading out", "room": "Whole house", "kind": "scene", "entity_id": "scene.example_away"}
 ]

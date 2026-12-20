@@ -24,7 +24,7 @@ const icon = (name, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" f
 const escape = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const emptyTask = () => ({title:'', detail:'', due_date:'', repeat_mode:'', repeat_interval:1, repeat_unit:'days', system_id:''});
 const state = {role:'guest', view:'guest', tab:'overview', room:'', devices:[], guide:null, csrf:'', demo:true, busy:false};
-Object.assign(state, {taskItems:[], taskToday:null, systems:[], systemCategory:'', systemSearch:'', guideEditor:null});
+Object.assign(state, {deviceBackend:null, taskItems:[], taskToday:null, systems:[], systemCategory:'', systemSearch:'', guideEditor:null});
 resetTaskForm();
 resetSystemForm();
 function resetTaskForm() {
@@ -34,7 +34,7 @@ function resetSystemForm() {
   state.editingSystem = null; state.systemDraft = {category:'other'};
 }
 function clearOwnerData() {
-  state.devices = []; state.taskItems = []; state.taskToday = null; state.systems = [];
+  state.devices = []; state.deviceBackend = null; state.taskItems = []; state.taskToday = null; state.systems = [];
   state.systemCategory = ''; state.systemSearch = ''; state.guideEditor = null;
   resetTaskForm(); resetSystemForm();
 }
@@ -62,8 +62,21 @@ async function api(path, method = 'GET', body) {
   return result;
 }
 async function loadOwner() {
-  const [devices, directory] = await Promise.all([api('/devices'), api('/systems'), loadTasks()]);
-  state.devices = devices.devices; state.systems = directory.systems;
+  const [, directory] = await Promise.all([loadDevices(), api('/systems'), loadTasks()]);
+  state.systems = directory.systems;
+}
+async function loadDevices() {
+  const {devices, ...backend} = await api('/devices');
+  state.devices = devices; state.deviceBackend = backend;
+  if (!deviceRooms().includes(state.room)) state.room = '';
+}
+async function deviceChange(path, method, body) {
+  try {
+    return await api(path, method, body);
+  } catch (error) {
+    if (error.cause === 'device_backend_error') await loadDevices();
+    throw error;
+  }
 }
 function restoreOwnerLocation() {
   const [tab, query = ''] = location.hash.slice(1).split('?');
@@ -86,23 +99,55 @@ function hero(guest, guide = state.guide) {
 }
 function deviceCard(device) {
   const active = device.on;
+  const unit = device.temperature_unit ?? '°F';
+  const mock = state.deviceBackend.provider === 'mock';
+  const unavailable = device.available === false;
   let control;
-  if (device.kind === 'climate') {
-    control = `<div class="thermostat"><button class="step-button" data-device="${device.id}" data-step="-1" aria-label="Decrease target temperature" ${device.target <= 60 ? 'disabled' : ''}>−</button><div><strong>${device.target}<sup>°</sup></strong><span>Target · ${device.temperature}° inside</span></div><button class="step-button" data-device="${device.id}" data-step="1" aria-label="Increase target temperature" ${device.target >= 85 ? 'disabled' : ''}>+</button></div><label class="select-label">Mode <select data-device="${device.id}" data-setting="mode" aria-label="${escape(device.name)} mode">${['cool','heat','auto','off'].map(mode => `<option value="${mode}" ${mode === device.mode ? 'selected' : ''}>${mode[0].toUpperCase()+mode.slice(1)}</option>`).join('')}</select></label>`;
+  if (unavailable) {
+    control = '<p class="muted small">Unavailable in Home Assistant. Check this entity’s mapping and state.</p>';
+  } else if (device.kind === 'climate') {
+    const {target, temperature} = device;
+    const min = device.target_min ?? (mock ? 60 : null);
+    const max = device.target_max ?? (mock ? 85 : null);
+    const modes = device.modes ?? ['cool','heat','auto','off'];
+    const modeNames = {cool:'Cool',heat:'Heat',auto:'Auto',off:'Off',heat_cool:'Heat / cool',dry:'Dry',fan_only:'Fan only'};
+    const stepButton = (step, label, end) => `<button class="step-button" data-device="${device.id}" data-step="${step}" aria-label="${label} target temperature" ${target == null || min == null || max == null || end ? 'disabled' : ''}>${step < 0 ? '−' : '+'}</button>`;
+    control = `<div class="thermostat">${stepButton(-1,'Decrease',target <= min)}<div><strong>${target ?? '—'}${target == null ? '' : `<sup>${unit}</sup>`}</strong><span>${target == null ? 'No single target' : 'Target'} · ${temperature == null ? 'No reading' : `${temperature}${unit} inside`}</span></div>${stepButton(1,'Increase',target >= max)}</div>${modes.length ? `<label class="select-label">Mode <select data-device="${device.id}" data-setting="mode" aria-label="${escape(device.name)} mode">${modes.includes(device.mode) ? '' : '<option selected disabled>Choose mode</option>'}${modes.map(mode => `<option value="${mode}" ${mode === device.mode ? 'selected' : ''}>${modeNames[mode]}</option>`).join('')}</select></label>` : ''}`;
   } else if (device.kind === 'light') {
-    control = `<div class="device-reading light-level"><strong>${device.brightness}<span>%</span></strong><span>${active ? 'Brightness' : 'Off · brightness when on'}</span></div><label class="range-label"><span class="sr-only">${escape(device.name)} brightness</span>${icon('sun')}<input type="range" min="0" max="100" value="${device.brightness}" data-device="${device.id}" data-setting="brightness" aria-label="${escape(device.name)} brightness">${icon('sun')}</label>`;
+    control = device.dimmable === false ? `<div class="device-reading"><strong class="word-reading">${active ? 'On' : 'Off'}</strong></div>`
+      : `<div class="device-reading light-level"><strong>${device.brightness == null ? '—' : `${device.brightness}<span>%</span>`}</strong><span>${active ? 'Brightness' : 'Off · set brightness to turn on'}</span></div><label class="range-label"><span class="sr-only">${escape(device.name)} brightness</span>${icon('sun')}<input type="range" min="0" max="100" value="${device.brightness ?? 0}" data-device="${device.id}" data-setting="brightness" aria-label="${escape(device.name)} brightness">${icon('sun')}</label>`;
   } else {
-    control = `<div class="device-reading"><strong class="word-reading">${active ? 'On' : 'Off'}</strong><span>Keep things breezy</span></div><label class="select-label">Speed <select data-device="${device.id}" data-setting="speed" aria-label="${escape(device.name)} speed">${['low','medium','high'].map(speed => `<option value="${speed}" ${speed === device.speed ? 'selected' : ''}>${speed[0].toUpperCase()+speed.slice(1)}</option>`).join('')}</select></label>`;
+    control = `<div class="device-reading"><strong class="word-reading">${active ? 'On' : 'Off'}</strong><span>Keep things breezy</span></div>${device.has_speed === false ? '' : `<label class="select-label">Speed <select data-device="${device.id}" data-setting="speed" aria-label="${escape(device.name)} speed">${device.speed == null ? '<option selected disabled>Choose speed</option>' : ''}${['low','medium','high'].map(speed => `<option value="${speed}" ${speed === device.speed ? 'selected' : ''}>${speed[0].toUpperCase()+speed.slice(1)}</option>`).join('')}</select></label>`}`;
   }
-  return `<article class="card device-card ${active ? 'is-on' : ''}"><div class="device-top"><div class="device-icon ${device.kind}">${icon(device.kind)}</div>${device.kind === 'climate' ? '<span class="status-dot">Mock</span>' : `<button class="switch ${active ? 'on' : ''}" role="switch" aria-checked="${active}" aria-label="${escape(device.name)} power" data-power="${device.id}"><span></span></button>`}</div><p class="room-label">${escape(device.room)}</p><h3>${escape(device.name)}</h3>${control}</article>`;
+  const power = unavailable ? '<span class="tiny-badge">Unavailable</span>'
+    : device.kind === 'climate' ? `<span class="status-dot">${mock ? 'Mock' : active ? 'On' : 'Off'}</span>`
+      : `<button class="switch ${active ? 'on' : ''}" role="switch" aria-checked="${active}" aria-label="${escape(device.name)} power" data-power="${device.id}"><span></span></button>`;
+  return `<article class="card device-card ${active ? 'is-on' : ''}"><div class="device-top"><div class="device-icon ${device.kind}">${icon(device.kind)}</div>${power}</div><p class="room-label">${escape(device.room)}</p><h3>${escape(device.name)}</h3>${control}</article>`;
 }
 const deviceRooms = () => ['', ...new Set(state.devices.map(device => device.room))];
+function quickScenes() {
+  const {provider, health, scenes} = state.deviceBackend;
+  const presets = [
+    ['morning','sun','Good morning','Indoor lights 80% · outside off · AC 72°F Auto · fan off'],
+    ['evening','moon','Cozy evening','All lights 45% · AC 72°F Auto · fan off'],
+    ['away','leaf','Heading out','Lights &amp; fan off · AC 78°F Auto'],
+  ];
+  return `<section class="scenes-section"><div class="section-heading"><div><h2>Set the mood</h2><p>A small change for the whole house.</p></div><span class="subtle-label">QUICK SCENES</span></div><div class="scenes">${presets.map(([id,symbol,name,description]) => {
+    const mapped = scenes.includes(id);
+    const detail = provider === 'mock' ? description : !mapped ? 'Not mapped' : health === 'connected' ? 'Home Assistant scene' : 'Home Assistant unavailable';
+    return `<button data-scene="${id}" ${!mapped || health === 'unreachable' ? 'disabled' : ''}><span class="scene-icon ${id}">${icon(symbol)}</span><span><strong>${name}</strong><small>${detail}</small></span>${icon('arrow')}</button>`;
+  }).join('')}</div></section>`;
+}
 function overview() {
   const lights = state.devices.filter(device => device.kind === 'light' && device.on).length;
-  const climate = state.devices.find(device => device.kind === 'climate');
+  const climate = state.devices.find(device => device.kind === 'climate' && device.temperature != null);
+  const {provider, health} = state.deviceBackend;
+  const mock = provider === 'mock';
+  const backendStatus = mock ? 'Simulated · no hardware connected' : health === 'connected' ? 'Connected' : 'Unavailable · controls paused';
   const rooms = deviceRooms();
   const devices = state.devices.filter(device => !state.room || state.room === device.room);
-  return `${hero(false)}<div class="stats"><div>${icon('light')}<strong>${lights} lights on</strong><span>A little glow</span></div><div>${icon('climate')}<strong>${climate ? `${climate.temperature}° inside` : 'No thermostat'}</strong><span>${climate ? 'Mock reading' : 'No mock temperature'}</span></div><div>${icon('shield')}<strong>Just a demo</strong><span>No real devices connected</span></div></div><section class="scenes-section"><div class="section-heading"><div><h2>Set the mood</h2><p>A small change for the whole house.</p></div><span class="subtle-label">QUICK SCENES</span></div><div class="scenes"><button data-scene="morning"><span class="scene-icon morning">${icon('sun')}</span><span><strong>Good morning</strong><small>Indoor lights 80% · outside off · AC 72°F Auto · fan off</small></span>${icon('arrow')}</button><button data-scene="evening"><span class="scene-icon evening">${icon('moon')}</span><span><strong>Cozy evening</strong><small>All lights 45% · AC 72°F Auto · fan off</small></span>${icon('arrow')}</button><button data-scene="away"><span class="scene-icon away">${icon('leaf')}</span><span><strong>Heading out</strong><small>Lights &amp; fan off · AC 78°F Auto</small></span>${icon('arrow')}</button></div></section><div class="dashboard-bottom"><section class="rooms-section"><div class="section-heading"><div><h2>Around the house <span class="count">${devices.length}</span></h2><p>All your everyday comforts.</p></div><span class="status-dot">Demo devices</span></div><div class="room-tabs" role="group" aria-label="Filter devices by room">${rooms.map((room, index) => `<button data-room="${index}" class="${state.room === room ? 'selected' : ''}" aria-pressed="${state.room === room}">${room ? escape(room) : 'All rooms'}</button>`).join('')}</div><div class="devices">${devices.map(deviceCard).join('') || '<p class="muted">No mock devices configured.</p>'}</div></section><aside class="right-rail">${pickupCard(true)}<article class="card house-note"><span class="note-icon">${icon('tool')}</span><p class="eyebrow">A NEW CHAPTER</p><h3>Good things take<br>a little time.</h3><p class="muted small">An old house, a fresh start. Keep the next little jobs in one place.</p><button class="text-button" data-nav="maintenance">House to-dos ${icon('arrow')}</button></article><button class="guest-link" data-action="guest">${icon('book')} Take a peek at the guest guide ${icon('arrow')}</button></aside></div>`;
+  const empty = health === 'unreachable' ? 'Device controls will return when Home Assistant reconnects.' : mock ? 'No mock devices configured.' : 'No Home Assistant devices mapped.';
+  return `${hero(false)}<div class="stats"><div>${icon('light')}<strong>${health === 'unreachable' ? 'Lights unavailable' : `${lights} lights on`}</strong><span>A little glow</span></div><div>${icon('climate')}<strong>${climate ? `${climate.temperature}${climate.temperature_unit ?? '°F'} inside` : 'No temperature reading'}</strong><span>${mock ? 'Simulated reading' : 'Home Assistant reading'}</span></div><div>${icon('shield')}<strong>${mock ? 'Mock devices' : 'Home Assistant'}</strong><span>${backendStatus}</span></div></div>${quickScenes()}<div class="dashboard-bottom"><section class="rooms-section"><div class="section-heading"><div><h2>Around the house <span class="count">${devices.length}</span></h2><p>All your everyday comforts.</p></div><button class="text-button" data-nav="integrations">Connections ${icon('arrow')}</button></div><div class="room-tabs" role="group" aria-label="Filter devices by room">${rooms.map((room, index) => `<button data-room="${index}" class="${state.room === room ? 'selected' : ''}" aria-pressed="${state.room === room}">${room ? escape(room) : 'All rooms'}</button>`).join('')}</div><div class="devices">${devices.map(deviceCard).join('') || `<p class="muted">${empty}</p>`}</div></section><aside class="right-rail">${pickupCard(true)}<article class="card house-note"><span class="note-icon">${icon('tool')}</span><p class="eyebrow">A NEW CHAPTER</p><h3>Good things take<br>a little time.</h3><p class="muted small">An old house, a fresh start. Keep the next little jobs in one place.</p><button class="text-button" data-nav="maintenance">House to-dos ${icon('arrow')}</button></article><button class="guest-link" data-action="guest">${icon('book')} Take a peek at the guest guide ${icon('arrow')}</button></aside></div>`;
 }
 const staySections = [['arrival','Arrival'],['parking','Parking'],['checkout','Checkout'],['appliance-tips','Appliance quick tips']];
 const guideSections = [...staySections,['pickup','Trash pickup'],['wifi','Wi-Fi'],['rules','House rules'],['care','House care'],['contacts','Contacts']];
@@ -388,7 +433,15 @@ function systemsPage() {
     </form></div>`;
 }
 function integrationsPage() {
-  return `<div class="page-intro"><span class="eyebrow">ROOM TO GROW</span><h2>A home that grows with you.</h2><p>Mock devices today. Your real house, when you're ready.</p></div><section class="card integration-card"><div class="integration-symbol">${icon('plug')}</div><div><span class="status-dot">Active provider</span><h2>Demo house</h2><p>Simulated devices, saved locally. Controls don't connect to any real equipment.</p><span class="tiny-badge">Local SQLite storage</span></div></section><div class="integration-grid"><article class="card"><span class="eyebrow">NEXT, WHEN YOU'RE READY</span><h3>Connect the real house</h3><p>Home Assistant, MQTT, or another system can replace the mock adapter without changing the dashboard. Setup is a code change, not a connection button yet.</p></article><article class="card"><span class="eyebrow">SELF-HOSTED BY DESIGN</span><h3>Stay close to home</h3><p>Run locally now. Later, use Docker on the homelab and reach it over your LAN or Tailscale. Follow the repository's deployment guide before opening network access.</p></article></div>`;
+  const {provider, health, url, detail} = state.deviceBackend;
+  const mock = provider === 'mock';
+  const status = mock ? 'Simulated' : health === 'connected' ? 'Connected' : 'Unavailable';
+  const description = mock ? 'Simulated devices are saved locally. These controls don’t operate real equipment.'
+    : health === 'connected' ? 'The house dashboard can read and control your mapped devices and scenes.'
+      : `${escape(detail)} Device controls are paused; nothing switches back to simulation.`;
+  const actions = mock ? '<span class="tiny-badge">Local SQLite storage</span>'
+    : `<div class="connection-actions"><a class="text-button" href="${escape(url)}" target="_blank" rel="noopener noreferrer">Open Home Assistant <span class="sr-only">(opens in a new tab)</span>${icon('arrow')}</a><button class="text-button" data-action="refresh-devices">Check connection</button></div>`;
+  return `<div class="page-intro"><span class="eyebrow">ROOM TO GROW</span><h2>A home that grows with you.</h2><p>See which backend powers your devices and whether it’s ready.</p></div><section class="card integration-card"><div class="integration-symbol">${icon('plug')}</div><div><span class="status-dot">Active provider · ${status}</span><h2>${mock ? 'Mock devices' : 'Home Assistant'}</h2><p>${description}</p>${actions}</div></section><div class="integration-grid"><article class="card"><span class="eyebrow">DEVICE SETUP</span><h3>${mock ? 'Connect the real house' : 'Manage your mappings'}</h3><p>${mock ? 'Set HA_URL and HA_TOKEN on the server and map your entities in the private device config. Follow the repository’s Home Assistant setup guide.' : 'Only mapped devices and scenes are exposed here. Edit the private device config and restart this app to change the mappings.'}</p></article><article class="card"><span class="eyebrow">SELF-HOSTED BY DESIGN</span><h3>Stay close to home</h3><p>Run locally or reach the homelab over your LAN or Tailscale. Follow the repository’s deployment guide before opening network access.</p></article></div>`;
 }
 function render(focusTarget) {
   // Full renders replace controls. Match stable data attributes so a keyboard
@@ -404,7 +457,7 @@ function render(focusTarget) {
   const nav = guest ? [['overview','book','Your stay'],['contacts','phone','Useful contacts']] : [['overview','grid','Overview'],['maintenance','tool','House to-dos'],['systems','systems','Systems'],['guide','book','House guide'],['integrations','plug','Connections']];
   const title = guest ? 'The guest guide' : ({overview:'Home, sweet home',maintenance:'House to-dos',systems:'Appliances & systems',guide:'The house guide',integrations:'Connections'}[state.tab]);
   document.title = `${title} · ${state.guide.name}`;
-  document.querySelector('#app').innerHTML = `<aside class="sidebar"><a href="/" class="brand" aria-label="Our house home"><span class="brand-icon">${icon('home')}</span><span>${escape(state.guide.name)}<small>A LITTLE PLACE FOR EVERYTHING</small></span></a><div class="workspace-label">${guest ? 'MAKE YOURSELF AT HOME' : 'YOUR SPACE'}</div><nav aria-label="Main navigation">${nav.map(([tab,name,label]) => `<button data-nav="${tab}" class="nav-item ${state.tab === tab ? 'active' : ''}" ${state.tab === tab ? 'aria-current="page"' : ''}>${icon(name)}${label}${state.tab === tab ? '<span class="nav-dot"></span>' : ''}</button>`).join('')}</nav><div class="sidebar-bottom"><div class="sidebar-note">${icon('leaf')}<p>${escape(state.guide.tagline)}</p></div>${guest ? `<button class="owner-profile" aria-label="Owner space — ${state.role === 'owner' ? 'Back to your dashboard' : 'Sign in'}" data-action="${state.role === 'owner' ? 'owner' : 'login'}"><span class="profile-avatar">${icon('lock')}</span><span><strong>Owner space</strong><small>${state.role === 'owner' ? 'Back to your dashboard' : 'A little more behind the door'}</small></span>${icon('arrow')}</button>` : `<div class="owner-profile"><span class="profile-avatar">H</span><span><strong>Homeowner</strong><small>House owner</small></span><button class="icon-button" data-action="logout" aria-label="Sign out">↪</button></div>`}</div></aside><main><header class="topbar"><div class="breadcrumb">${icon('home')}<span>${escape(state.guide.name)}</span><span class="slash">/</span><strong>${guest ? 'Guest guide' : 'Owner space'}</strong></div><div class="topbar-right"><span class="access-badge">${icon(guest ? 'book' : 'lock')}${guest ? 'Guest view' : 'Owner view'}</span>${!guest ? '<button class="view-button" data-action="guest">Guest view ↗</button>' : state.role === 'owner' ? '<button class="view-button" data-action="owner">Back to owner ↗</button>' : ''}</div></header><div class="page-content"><div class="page-heading"><div><p class="eyebrow">${guest ? 'THE DOOR IS OPEN' : 'IT\'S GOOD TO BE HOME'}</p><h1>${title}<span class="title-dot">.</span></h1></div><span class="date-label">${new Date().toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'})}</span></div>${!guest ? `<div class="demo-banner">${icon('info')} <span><strong>Room to imagine.</strong> You're trying mock devices. Nothing here controls the real house.</span><span class="demo-pill">DEMO HOME</span></div>` : ''}${guest ? guidePage(true) : state.tab === 'overview' ? overview() : state.tab === 'maintenance' ? maintenancePage() : state.tab === 'systems' ? systemsPage() : state.tab === 'guide' ? guidePage(false) : integrationsPage()}<footer><span>${icon('home')} A little home for everything about the house.</span><span>Made for everyday living.</span></footer></div></main>`;
+  document.querySelector('#app').innerHTML = `<aside class="sidebar"><a href="/" class="brand" aria-label="Our house home"><span class="brand-icon">${icon('home')}</span><span>${escape(state.guide.name)}<small>A LITTLE PLACE FOR EVERYTHING</small></span></a><div class="workspace-label">${guest ? 'MAKE YOURSELF AT HOME' : 'YOUR SPACE'}</div><nav aria-label="Main navigation">${nav.map(([tab,name,label]) => `<button data-nav="${tab}" class="nav-item ${state.tab === tab ? 'active' : ''}" ${state.tab === tab ? 'aria-current="page"' : ''}>${icon(name)}${label}${state.tab === tab ? '<span class="nav-dot"></span>' : ''}</button>`).join('')}</nav><div class="sidebar-bottom"><div class="sidebar-note">${icon('leaf')}<p>${escape(state.guide.tagline)}</p></div>${guest ? `<button class="owner-profile" aria-label="Owner space — ${state.role === 'owner' ? 'Back to your dashboard' : 'Sign in'}" data-action="${state.role === 'owner' ? 'owner' : 'login'}"><span class="profile-avatar">${icon('lock')}</span><span><strong>Owner space</strong><small>${state.role === 'owner' ? 'Back to your dashboard' : 'A little more behind the door'}</small></span>${icon('arrow')}</button>` : `<div class="owner-profile"><span class="profile-avatar">H</span><span><strong>Homeowner</strong><small>House owner</small></span><button class="icon-button" data-action="logout" aria-label="Sign out">↪</button></div>`}</div></aside><main><header class="topbar"><div class="breadcrumb">${icon('home')}<span>${escape(state.guide.name)}</span><span class="slash">/</span><strong>${guest ? 'Guest guide' : 'Owner space'}</strong></div><div class="topbar-right"><span class="access-badge">${icon(guest ? 'book' : 'lock')}${guest ? 'Guest view' : 'Owner view'}</span>${!guest ? '<button class="view-button" data-action="guest">Guest view ↗</button>' : state.role === 'owner' ? '<button class="view-button" data-action="owner">Back to owner ↗</button>' : ''}</div></header><div class="page-content"><div class="page-heading"><div><p class="eyebrow">${guest ? 'THE DOOR IS OPEN' : 'IT\'S GOOD TO BE HOME'}</p><h1>${title}<span class="title-dot">.</span></h1></div><span class="date-label">${new Date().toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'})}</span></div>${!guest && state.deviceBackend.provider === 'mock' ? `<div class="demo-banner">${icon('info')} <span><strong>Room to imagine.</strong> You're trying mock devices. Nothing here controls the real house.</span><span class="demo-pill">DEMO HOME</span></div>` : ''}${guest ? guidePage(true) : state.tab === 'overview' ? overview() : state.tab === 'maintenance' ? maintenancePage() : state.tab === 'systems' ? systemsPage() : state.tab === 'guide' ? guidePage(false) : integrationsPage()}<footer><span>${icon('home')} A little home for everything about the house.</span><span>Made for everyday living.</span></footer></div></main>`;
   const heading = document.querySelector('main h1');
   heading.id = 'main-heading';
   heading.tabIndex = -1;
@@ -528,19 +581,26 @@ document.addEventListener('click', async event => {
   if (button.dataset.action === 'logout') await runChange(async () => {
     await api('/logout','POST',{}); Object.assign(state, await api('/session')); state.view = 'guest'; state.tab = 'overview'; clearOwnerData(); history.replaceState({},'','/guest'); toast('Signed out. You’re in the guest view.');
   });
+  if (button.dataset.action === 'refresh-devices') await runChange(async () => {
+    await loadDevices();
+    if (state.deviceBackend.health === 'unreachable') toast('Home Assistant is unavailable.',true);
+    else toast('Home Assistant is connected.');
+  });
   if (button.dataset.power) await runChange(async () => {
     const device = state.devices.find(item => item.id === button.dataset.power);
-    const response = await api(`/devices/${device.id}`,'PATCH',{on:!device.on});
-    Object.assign(device,response.device); toast(`${device.name} ${device.on ? 'on' : 'off'} · demo updated`);
+    const response = await deviceChange(`/devices/${device.id}`,'PATCH',{on:!device.on});
+    Object.assign(device,response.device); toast(`${device.name} updated`);
   });
   if (button.dataset.step) await runChange(async () => {
     const device = state.devices.find(item => item.id === button.dataset.device);
-    const response = await api(`/devices/${device.id}`,'PATCH',{target:device.target + Number(button.dataset.step)});
-    Object.assign(device,response.device); toast(`Target set to ${device.target}° · demo updated`);
+    const next = device.target + (device.target_step ?? 1) * Number(button.dataset.step);
+    const target = Math.min(device.target_max ?? 85, Math.max(device.target_min ?? 60, Number(next.toFixed(3))));
+    const response = await deviceChange(`/devices/${device.id}`,'PATCH',{target});
+    Object.assign(device,response.device); toast('Target temperature updated');
   });
   if (button.dataset.scene) await runChange(async () => {
-    const response = await api(`/scenes/${button.dataset.scene}`,'POST',{}); state.devices=response.devices;
-    toast(`${button.querySelector('strong').textContent} · demo scene applied`);
+    const response = await deviceChange(`/scenes/${button.dataset.scene}`,'POST',{}); state.devices=response.devices;
+    toast(`${button.querySelector('strong').textContent} · scene applied`);
   });
 });
 document.addEventListener('change', async event => {
@@ -550,7 +610,7 @@ document.addEventListener('change', async event => {
     const device = state.devices.find(item => item.id === input.dataset.device);
     const setting = input.dataset.setting;
     const value = setting === 'brightness' ? Number(input.value) : input.value;
-    const response = await api(`/devices/${device.id}`,'PATCH',{[setting]:value}); Object.assign(device,response.device); toast(`${device.name} updated · demo saved`);
+    const response = await deviceChange(`/devices/${device.id}`,'PATCH',{[setting]:value}); Object.assign(device,response.device); toast(`${device.name} updated`);
   });
   if (input.dataset.task) await runChange(async () => {
     await api(`/maintenance/${input.dataset.task}`,'PATCH',{done:input.checked}); await loadTasks(); toast('House checklist saved');
