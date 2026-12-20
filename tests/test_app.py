@@ -518,6 +518,14 @@ class HouseTests(unittest.TestCase):
         self.assertIn('SUMMARY:Clean\\, check\\; rinse\\\\dry\\n' + 'é' * 40 + '\r\n', unfolded)
         self.assertNotIn('Private notes not exported', unfolded)
 
+    def test_calendar_without_incomplete_dated_tasks_returns_no_content(self):
+        self.login()
+        self.assertEqual(self.mutate('/api/maintenance', dict(title='Finished job', due_date='2028-02-29', done=True)).status_code, 201)
+        response = self.client.get('/api/maintenance.ics')
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.data, b'')
+        self.assertNotIn('Content-Disposition', response.headers)
+
     def test_existing_todo_schema_migrates_without_reseeding(self):
         import sqlite3
         with tempfile.TemporaryDirectory() as directory:

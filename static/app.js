@@ -299,7 +299,7 @@ function maintenancePage() {
       </div><p class="small muted">${draft.repeat_mode === 'fixed' ? 'Keeps the original schedule, skipping missed dates when you complete it late.' : 'Starts the next interval on the day you complete it.'}</p>` : ''}
       <div class="task-form-actions"><button class="primary" type="submit">${state.editingTask ? 'Save changes' : 'Add to-do'}</button>${state.editingTask ? '<button type="button" class="text-button" data-action="cancel-task">Cancel</button>' : ''}</div>
     </form><p class="small muted">Due soon includes today and the next 7 days. No automatic reminders are sent.</p>
-    <p class="small"><a href="/api/maintenance.ics" download>Download due to-dos (.ics)</a></p></section>
+    ${tasks.some(task => !task.done && task.due_date) ? '<p class="small"><a href="/api/maintenance.ics" download>Download due to-dos (.ics)</a></p>' : '<p class="small muted">No open to-dos with a due date to export.</p>'}</section>
     <article class="card house-note"><span class="note-icon">${icon('lock')}</span><h3>Just for the owner.</h3><p class="muted">Guests can see the published house guide, but not this checklist or your device controls.</p><button class="text-button" data-nav="guide">View shared guide ${icon('arrow')}</button></article></div>`;
 }
 function integrationsPage() {

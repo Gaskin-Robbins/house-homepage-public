@@ -501,6 +501,8 @@ def create_app(config=None):
     def maintenance_calendar():
         with sqlite3.connect(database) as db:
             content = calendar_text(task_rows(db), datetime.now(utc_timezone.utc))
+        if content is None:
+            return "", 204
         return Response(content, content_type="text/calendar; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="house-to-dos.ics"'})
 

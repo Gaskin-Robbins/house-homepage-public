@@ -43,6 +43,10 @@ def roll_due_date(task, today):
 
 
 def calendar_text(tasks, now):
+    due_tasks = [task for task in tasks if not task["done"] and task["due_date"]]
+    if not due_tasks:
+        return None
+
     def escape(value):
         return (value.replace("\\", "\\\\").replace("\r\n", "\n").replace("\r", "\n")
                 .replace("\n", "\\n").replace(";", "\\;").replace(",", "\\,"))
@@ -59,9 +63,7 @@ def calendar_text(tasks, now):
 
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Our House//House To-dos//EN"]
     stamp = now.strftime("%Y%m%dT%H%M%SZ")
-    for task in tasks:
-        if task["done"] or not task["due_date"]:
-            continue
+    for task in due_tasks:
         lines.extend(("BEGIN:VEVENT", f"UID:{escape(task['id'])}@house-todos", f"DTSTAMP:{stamp}",
                       f"DTSTART;VALUE=DATE:{task['due_date'].replace('-', '')}", f"SUMMARY:{escape(task['title'])}",
                       "END:VEVENT"))
