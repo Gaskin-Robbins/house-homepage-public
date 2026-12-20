@@ -27,7 +27,7 @@ DEVICE_DEFAULTS = {
 }
 SCENES = ("morning", "evening", "away")
 ENTITY_DOMAINS = {"light": {"light"}, "climate": {"climate"}, "fan": {"fan", "switch"}, "scene": {"scene"}}
-FAN_PERCENTAGES = {"low": 33, "medium": 67, "high": 100}
+FAN_PERCENTAGES = {"low": 33, "medium": 66, "high": 100}
 HVAC_MODES = ("off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only")
 
 

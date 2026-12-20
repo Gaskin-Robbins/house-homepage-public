@@ -25,7 +25,7 @@ STATES = {
     'light.reading': {'state': 'on', 'attributes': {'brightness': 128, 'supported_color_modes': ['brightness']}},
     'climate.study': {'state': 'heat', 'attributes': {'current_temperature': 21.5, 'temperature': 22,
                       'min_temp': 10, 'max_temp': 30, 'target_temp_step': 0.5, 'hvac_modes': ['off', 'heat', 'cool']}},
-    'fan.ceiling': {'state': 'on', 'attributes': {'percentage': 67, 'supported_features': 1}},
+    'fan.ceiling': {'state': 'on', 'attributes': {'percentage': 66, 'supported_features': 1}},
     'switch.plug': {'state': 'off', 'attributes': {}},
     'light.unlisted': {'state': 'on', 'attributes': {}},
 }
@@ -108,7 +108,9 @@ class HomeAssistantTests(unittest.TestCase):
             ('lamp', {'brightness': 0}, 'light/turn_off', {'entity_id': 'light.reading'}),
             ('thermostat', {'target': 22.5}, 'climate/set_temperature', {'entity_id': 'climate.study', 'temperature': 22.5}),
             ('thermostat', {'mode': 'cool'}, 'climate/set_hvac_mode', {'entity_id': 'climate.study', 'hvac_mode': 'cool'}),
-            ('fan', {'speed': 'medium'}, 'fan/turn_on', {'entity_id': 'fan.ceiling', 'percentage': 67}),
+            ('fan', {'speed': 'low'}, 'fan/turn_on', {'entity_id': 'fan.ceiling', 'percentage': 33}),
+            ('fan', {'speed': 'medium'}, 'fan/turn_on', {'entity_id': 'fan.ceiling', 'percentage': 66}),
+            ('fan', {'speed': 'high'}, 'fan/turn_on', {'entity_id': 'fan.ceiling', 'percentage': 100}),
             ('switch', {'on': True}, 'switch/turn_on', {'entity_id': 'switch.plug'}),
         ]
         for device_id, data, service, expected in patches:
