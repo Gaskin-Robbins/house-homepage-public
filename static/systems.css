@@ -1,0 +1,27 @@
+.systems-layout{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px;align-items:start}
+.system-directory,.system-form,.system-form-fields,.system-field,#system-results{display:grid;gap:12px}
+.system-directory .section-heading{margin:0}
+.system-directory label,.system-form label{font-size:12px;font-weight:600}
+.system-directory input,.system-form input,.system-form select,.system-form textarea{font:inherit;width:100%;min-width:0;border:1px solid var(--control-border,var(--border));border-radius:8px;background:var(--bg);color:var(--text);padding:10px}
+.system-form textarea{resize:vertical}
+.system-form-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+.system-field{gap:5px}
+.system-field-wide{grid-column:1/-1}
+.system-filters,.system-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
+.system-filters button,.task-system-badge{border:1px solid var(--control-border,var(--border))}
+.system-filters button[aria-pressed=true]{background:var(--text);color:var(--bg);border-color:var(--text)}
+.system-card-header{display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px}
+.system-card{display:grid;gap:14px;overflow-wrap:anywhere}
+.system-card h3{margin:6px 0 0}
+.system-card a{color:inherit;text-underline-offset:3px;justify-self:start}
+.system-card h4,.system-linked p,.system-notes{margin:0}
+.system-notes,.system-details dd{white-space:pre-wrap}
+.system-details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0}
+.system-details dt{font-size:12px;color:var(--muted)}
+.system-details dd{margin:4px 0 0}
+.system-linked{border-top:1px solid var(--border);padding-top:12px;display:grid;gap:8px}
+.system-linked ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.system-linked li{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.task-system-badge{max-width:100%;overflow-wrap:anywhere;text-align:left}
+@media(max-width:1050px){.systems-layout{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:450px){.system-form-fields,.system-details{grid-template-columns:minmax(0,1fr)}}
