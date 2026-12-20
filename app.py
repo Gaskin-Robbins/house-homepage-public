@@ -15,7 +15,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone as utc_timezone
 from functools import wraps
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import segno
@@ -65,18 +65,36 @@ def resolve_port(value=None):
     return port
 
 
+def parse_ipv4_number(part):
+    if part[:2].lower() == "0x":
+        digits, base, pattern = part[2:], 16, r"[0-9a-fA-F]*"
+    elif len(part) > 1 and part.startswith("0"):
+        digits, base, pattern = part[1:], 8, r"[0-7]+"
+    else:
+        digits, base, pattern = part, 10, r"[0-9]+"
+    return int(digits or "0", base) if re.fullmatch(pattern, digits) else None
+
+
+def valid_ipv4_or_domain(hostname):
+    parts = unquote(hostname).removesuffix(".").split(".")
+    if parse_ipv4_number(parts[-1]) is None and not re.fullmatch(r"[0-9]+", parts[-1]):
+        return True
+    if len(parts) > 4:
+        return False
+    numbers = [parse_ipv4_number(part) for part in parts]
+    return (None not in numbers and all(number <= 255 for number in numbers[:-1])
+            and numbers[-1] < 256 ** (5 - len(numbers)))
+
+
 def valid_guest_url(value):
     if not isinstance(value, str) or any(char.isspace() or ord(char) < 32 or char == "\\" for char in value):
         return False
     try:
         parsed = urlsplit(value)
         hostname = parsed.hostname
-        if hostname and re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", hostname):
-            if any(int(part) > 255 for part in hostname.split(".")):
-                return False
         return (len(value.encode("utf-8")) <= 500 and parsed.scheme in {"http", "https"}
                 and bool(hostname) and parsed.username is None
-                and (parsed.port is None or parsed.port > 0))
+                and (parsed.port is None or parsed.port > 0) and valid_ipv4_or_domain(hostname))
     except ValueError:
         return False
 

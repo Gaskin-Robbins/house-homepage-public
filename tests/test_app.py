@@ -251,6 +251,31 @@ class HouseTests(unittest.TestCase):
                 self.assertEqual(svg.tag, '{http://www.w3.org/2000/svg}svg')
                 self.assertEqual(uri, segno.make_qr(expected).svg_data_uri(light="#fff"))
 
+    def test_guest_url_uses_browser_ipv4_parsing(self):
+        path = Path(self.directory.name) / 'house.json'
+        house = json.loads(self.app.config['HOUSE_CONFIG'].read_text(encoding='utf-8'))
+        self.app.config['HOUSE_CONFIG'] = path
+        example_prefix = '192.168.'
+        for hostname, expected_status in (
+            (f'{example_prefix}1.256.', 503),
+            (f'{example_prefix}001.080', 503),
+            ('0x100.1', 503),
+            ('example.0x10', 503),
+            ('1.2.3.4.5', 503),
+            ('1.16777216', 503),
+            (f'{example_prefix}001.010', 200),
+            ('10.1', 200),
+            (f'{example_prefix}1.10', 200),
+            ('0x7f.01', 200),
+            ('1.16777215', 200),
+        ):
+            with self.subTest(hostname=hostname):
+                path.write_text(json.dumps({**house, 'guest_url': f'http://{hostname}/guest'}), encoding='utf-8')
+                guide = self.client.get('/api/guide')
+                self.assertEqual(guide.status_code, expected_status)
+                if expected_status == 503:
+                    self.assertIn('guest_url', guide.json['error'])
+
     def test_house_guide_rejects_duplicate_fields(self):
         path = Path(self.directory.name) / 'house.json'
         sample = self.app.config['HOUSE_CONFIG'].read_text(encoding='utf-8')
