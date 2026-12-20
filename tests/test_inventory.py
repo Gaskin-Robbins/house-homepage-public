@@ -205,6 +205,17 @@ class InventoryTests(unittest.TestCase):
         with sqlite3.connect(self.data_dir / 'house.sqlite3') as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM inventory_attachments').fetchone(), (0,))
 
+    def test_unicode_attachment_stem_retains_extension_and_uses_safe_fallback(self):
+        self.login()
+        contents = document('PDF')
+        result = self.upload(contents, '領収書.pdf', 'application/pdf')
+        self.assertEqual(result.status_code, 201, result.json)
+        attachment = result.json['attachment']
+        self.assertEqual(attachment['filename'], 'document.pdf')
+        response = self.client.get(f'{SAMPLE}/attachments/{attachment["id"]}?download=1')
+        self.assertEqual(response.data, contents)
+        self.assertIn('filename=document.pdf', response.headers['Content-Disposition'])
+
     def test_invalid_attachments_do_not_write(self):
         self.login()
         png = document('PNG')

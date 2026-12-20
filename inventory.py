@@ -280,9 +280,13 @@ def register_inventory_routes(app, database, owner_only):
         kind = request.form.get("kind")
         if upload is None or not upload.filename or kind not in ATTACHMENT_KINDS:
             return jsonify(error="Choose a receipt, manual, or warranty file."), 400
-        filename = secure_filename(upload.filename)
-        file_type = ATTACHMENT_TYPES.get(PurePath(filename).suffix.lower())
-        if not filename or len(filename) > 200 or not file_type or upload.mimetype != file_type[0]:
+        basename = PurePath(upload.filename.replace("\\", "/")).name
+        suffix = PurePath(basename).suffix
+        file_type = ATTACHMENT_TYPES.get(suffix.lower())
+        if not file_type or upload.mimetype != file_type[0]:
+            return jsonify(error="Choose a PDF, PNG, JPEG, or WebP file with a matching file extension."), 415
+        filename = (secure_filename(basename[:-len(suffix)]) or "document") + suffix
+        if len(filename) > 200:
             return jsonify(error="Choose a PDF, PNG, JPEG, or WebP file with a matching file extension."), 415
         content = upload.stream.read(MAX_FILE_BYTES + 1)
         if len(content) > MAX_FILE_BYTES:
