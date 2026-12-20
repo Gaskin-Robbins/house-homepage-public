@@ -481,7 +481,10 @@ document.addEventListener('click', async event => {
     });
   }
   if (button.dataset.systemTask) {
-    if (state.editingTask) resetTaskForm();
+    if (state.editingTask || state.taskDraft.title.trim() || state.taskDraft.detail.trim()) {
+      if (!confirm('Discard your unsaved to-do changes?')) return;
+      resetTaskForm();
+    }
     state.taskDraft.system_id = button.dataset.systemTask;
     state.tab = 'maintenance'; render(); document.querySelector('#task-title').focus();
   }
