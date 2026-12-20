@@ -77,8 +77,12 @@ def parse_ipv4_number(part):
     return int(digits or "0", base) if re.fullmatch(pattern, digits) else None
 
 
+def normalize_url_hostname(hostname):
+    return unicodedata.normalize("NFKC", hostname).translate(HOST_DOT_TRANSLATION)
+
+
 def valid_ipv4_or_domain(hostname):
-    parts = unquote(hostname).translate(HOST_DOT_TRANSLATION).removesuffix(".").split(".")
+    parts = normalize_url_hostname(unquote(hostname)).removesuffix(".").split(".")
     if parse_ipv4_number(parts[-1]) is None and not re.fullmatch(r"[0-9]+", parts[-1]):
         return True
     if len(parts) > 4:
@@ -114,7 +118,7 @@ def guest_url_to_uri(value):
     if not host.isascii():
         host = ".".join(
             label if label.isascii() else "xn--" + unicodedata.normalize("NFC", label).lower().encode("punycode").decode("ascii")
-            for label in host.translate(HOST_DOT_TRANSLATION).split(".")
+            for label in normalize_url_hostname(host).split(".")
         )
         value = parts._replace(netloc=f"{host}{separator}{port}").geturl()
     return iri_to_uri(value)
