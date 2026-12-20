@@ -32,7 +32,7 @@ MAX_FILE_BYTES = 10 * 1024 * 1024
 EXPIRING_DAYS = 30
 
 
-def init_inventory_db(db):
+def init_inventory_db(db, house_today):
     first_run = not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'inventory_items' AND type = 'table'").fetchone()
     db.execute("""CREATE TABLE IF NOT EXISTS inventory_items (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, location TEXT NOT NULL DEFAULT '',
@@ -48,7 +48,7 @@ def init_inventory_db(db):
     )""")
     db.execute("CREATE INDEX IF NOT EXISTS inventory_attachments_by_item ON inventory_attachments (item_id)")
     if first_run:
-        today = date.today()
+        today = house_today()
         db.executemany("""INSERT INTO inventory_items
             (id, name, location, category, manufacturer, model, serial, vendor, warranty_notes,
              notes, tags, quantity, purchase_price, purchase_date, warranty_expiration)
@@ -125,8 +125,7 @@ def item_json(row):
     return result
 
 
-def warranty_window():
-    today = date.today()
+def warranty_window(today):
     return {"start": today.isoformat(), "end": (today + timedelta(days=EXPIRING_DAYS)).isoformat()}
 
 
@@ -177,13 +176,13 @@ def matches_contents(content, image_format):
     return True
 
 
-def register_inventory_routes(app, database, owner_only):
+def register_inventory_routes(app, database, owner_only, house_today):
     routes = Blueprint("inventory", __name__, url_prefix="/api/inventory")
 
     @routes.get("")
     @owner_only
     def list_items():
-        window = warranty_window()
+        window = warranty_window(house_today())
         with inventory_db(database) as db:
             db.execute("BEGIN")
             rows = list(inventory_rows(db, request.args, window))
@@ -252,10 +251,11 @@ def register_inventory_routes(app, database, owner_only):
     def export_items(file_format):
         if file_format not in ("csv", "json"):
             return jsonify(error="Choose CSV or JSON."), 404
+        window = warranty_window(house_today())
         with inventory_db(database) as db:
             db.execute("BEGIN")
             items = [{**item, "attachments": attachment_metadata(db, item["id"])}
-                     for item, _ in inventory_rows(db, request.args, warranty_window())]
+                     for item, _ in inventory_rows(db, request.args, window)]
         if file_format == "json":
             response = jsonify(items=items)
         else:

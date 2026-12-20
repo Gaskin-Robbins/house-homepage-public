@@ -308,6 +308,20 @@ def create_app(config=None):
     else:
         adapter = MockDevices(database, inventory)
     app.extensions["devices"] = adapter
+
+    def house_today():
+        zone = utc_timezone.utc
+        try:
+            with guide_lock:
+                source = read_house_source(app.config["HOUSE_CONFIG"])
+            house = parse_house_source(source)
+            name = house.get("timezone") if isinstance(house, dict) else None
+            if isinstance(name, str):
+                zone = ZoneInfo(name)
+        except (ValueError, ZoneInfoNotFoundError):
+            pass
+        return datetime.now(zone).date()
+
     with sqlite3.connect(database) as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, done INTEGER NOT NULL)")
@@ -333,7 +347,7 @@ def create_app(config=None):
         if "system_id" not in columns:
             db.execute("ALTER TABLE tasks ADD COLUMN system_id TEXT NOT NULL DEFAULT ''")
         init_systems_db(db)
-        init_inventory_db(db)
+        init_inventory_db(db, house_today)
     attempts = []
     attempts_lock = threading.Lock()
 
@@ -349,7 +363,7 @@ def create_app(config=None):
         return wrapped
 
     register_systems_routes(app, database, owner_only)
-    register_inventory_routes(app, database, owner_only)
+    register_inventory_routes(app, database, owner_only, house_today)
 
     @app.before_request
     def protect_changes():
@@ -588,19 +602,6 @@ def create_app(config=None):
             return jsonify(error=str(error)), 400
         except DeviceBackendError as error:
             return jsonify(error=str(error), code="device_backend_error"), 503
-
-    def house_today():
-        zone = utc_timezone.utc
-        try:
-            with guide_lock:
-                source = read_house_source(app.config["HOUSE_CONFIG"])
-            house = parse_house_source(source)
-            name = house.get("timezone") if isinstance(house, dict) else None
-            if isinstance(name, str):
-                zone = ZoneInfo(name)
-        except (ValueError, ZoneInfoNotFoundError):
-            pass
-        return datetime.now(zone).date()
 
     def task_rows(db):
         db.row_factory = sqlite3.Row

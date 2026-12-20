@@ -4,8 +4,9 @@ import json
 import sqlite3
 import tempfile
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 from werkzeug.datastructures import FileStorage
@@ -137,7 +138,7 @@ class InventoryTests(unittest.TestCase):
 
     def test_search_filters_warranty_window_and_totals(self):
         self.login()
-        today = date.today()
+        today = date.fromisoformat(self.client.get(BASE).json['warranty_window']['start'])
         self.add_item(name='Example heater', location='Study', category='Appliances',
                       tags=['Été'], quantity=2, purchase_price='2.01', warranty_expiration=today.isoformat())
         self.add_item(name='Example radiator', location='Study', category='Appliances',
@@ -155,6 +156,24 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual([item['name'] for item in result['items']], ['Example heater', 'Example radiator'])
         result = self.client.get(BASE, query_string={'q': 'radiator'}).json
         self.assertEqual(result['item_count'], 1)
+
+    def test_warranty_filter_and_exports_use_house_timezone(self):
+        self.login()
+        self.add_item(name='Example local boundary', location='Study', warranty_expiration='2026-06-01')
+        self.add_item(name='Example outside range', location='Study', warranty_expiration='2026-07-02')
+        instant = datetime(2026, 6, 2, 1, tzinfo=timezone.utc)
+        with patch('app.datetime', wraps=datetime) as clock:
+            clock.now.side_effect = instant.astimezone
+            query = '?location=Study&expiring=1'
+            result = self.client.get(f'{BASE}{query}').json
+            self.assertEqual(result['warranty_window'], {'start': '2026-06-01', 'end': '2026-07-01'})
+            self.assertEqual(result['warranty_window']['start'], self.client.get('/api/maintenance').json['today'])
+            self.assertEqual([item['name'] for item in result['items']], ['Example local boundary'])
+            exported = self.client.get(f'{BASE}/export/json{query}').json['items']
+            self.assertEqual([item['name'] for item in exported], ['Example local boundary'])
+            response = self.client.get(f'{BASE}/export/csv{query}')
+            rows = csv.DictReader(io.StringIO(response.get_data(as_text=True)))
+            self.assertEqual([item['name'] for item in rows], ['Example local boundary'])
 
     def test_attachments_are_persistent_scoped_private_and_deleted_with_item(self):
         self.login()
