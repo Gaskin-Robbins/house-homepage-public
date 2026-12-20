@@ -148,6 +148,7 @@ class HouseTests(unittest.TestCase):
             ({'guest_url': 'javascript:alert(1)'}, 'guest_url'),
             ({'guest_url': 'https://example.org@example.org/guest'}, 'guest_url'),
             ({'guest_url': 'https://example.org:invalid/guest'}, 'guest_url'),
+            ({'guest_url': 'http://999.0.0.1/guest'}, 'guest_url'),
             ({'guest_url': 'https://example.org/' + 'a' * 500}, 'guest_url'),
         ):
             with self.subTest(field=field, override=override):
@@ -229,6 +230,7 @@ class HouseTests(unittest.TestCase):
         for override, expected, qr_options in (
             (None, 'https://house.example.org:9443/guest', {}),
             ('https://stay.example.org/guest?from=card&lang=en', 'https://stay.example.org/guest?from=card&lang=en', {}),
+            ('http://127.0.0.1:8765/guest', 'http://127.0.0.1:8765/guest', {}),
             ('https://stay.example.org/案内', 'https://stay.example.org/案内', {'encoding': 'utf-8', 'eci': True}),
         ):
             with self.subTest(override=override):
