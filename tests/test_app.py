@@ -3,7 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 import zoneinfo
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from unittest import mock
@@ -397,7 +397,9 @@ class HouseTests(unittest.TestCase):
         path = f'/api/maintenance/{task_id}'
         self.assertEqual(self.mutate(path, {'title': 'Sweep both chimneys', 'done': True}, 'patch').status_code, 200)
         item = next(item for item in self.client.get('/api/maintenance').json['items'] if item['id'] == task_id)
-        self.assertEqual(item, dict(id=task_id, title='Sweep both chimneys', detail='<call the host>', done=True))
+        self.assertEqual(item, dict(id=task_id, title='Sweep both chimneys', detail='<call the host>', done=True,
+                                    due_date=None, repeat_mode=None, repeat_interval=None, repeat_unit=None,
+                                    last_completed=None))
         self.assertEqual(self.mutate(path, {}, 'delete', csrf='wrong').status_code, 403)
         self.assertEqual(self.mutate(path, {}, 'delete').status_code, 200)
         self.assertEqual(self.mutate(path, {'done': False}, 'patch').status_code, 404)
@@ -410,6 +412,82 @@ class HouseTests(unittest.TestCase):
             self.assertEqual(self.mutate('/api/maintenance', body).status_code, 400)
             self.assertEqual(self.mutate('/api/maintenance/filter', body, 'patch').status_code, 400)
         self.assertEqual(self.client.get('/api/maintenance').json, before)
+
+    def test_fixed_repeat_advances_on_original_schedule_and_keeps_monthly_anchor(self):
+        self.login()
+        body = dict(title='Check a window', due_date='2024-01-31', repeat_mode='fixed',
+                    repeat_interval=1, repeat_unit='months')
+        task_id = self.mutate('/api/maintenance', body).json['id']
+        with mock.patch('app.datetime', wraps=datetime) as clock:
+            for completed, next_due in (('2024-02-09', '2024-02-29'), ('2024-02-29', '2024-03-31')):
+                clock.now.return_value = datetime.fromisoformat(completed + 'T20:00:00+00:00')
+                self.assertEqual(self.mutate(f'/api/maintenance/{task_id}', {'done': True}, 'patch').status_code, 200)
+                checklist = self.client.get('/api/maintenance').json
+                item = next(item for item in checklist['items'] if item['id'] == task_id)
+                self.assertEqual((item['due_date'], item['last_completed']), (next_due, completed))
+                self.assertFalse(item['done'])
+                self.assertFalse(checklist['tasks'][task_id])
+
+    def test_after_completion_repeat_uses_house_date_and_survives_restart(self):
+        self.login()
+        body = dict(title='Water the fern', due_date='2024-01-13', repeat_mode='after_completion',
+                    repeat_interval=2, repeat_unit='weeks')
+        task_id = self.mutate('/api/maintenance', body).json['id']
+        instant = datetime(2024, 2, 3, 2, tzinfo=timezone.utc)
+        with mock.patch('app.datetime', wraps=datetime) as clock:
+            clock.now.side_effect = lambda tz: instant.astimezone(tz)
+            self.assertEqual(self.client.get('/api/maintenance').json['today'], '2024-02-02')
+            self.assertEqual(self.mutate(f'/api/maintenance/{task_id}', {'done': True}, 'patch').status_code, 200)
+        with create_app(self.config).test_client() as client:
+            headers = {'X-CSRF-Token': client.get('/api/session').json['csrf']}
+            client.post('/api/login', json={'password': 'welcome-home'}, headers=headers)
+            item = next(item for item in client.get('/api/maintenance').json['items'] if item['id'] == task_id)
+            self.assertEqual((item['due_date'], item['last_completed'], item['done']), ('2024-02-16', '2024-02-02', False))
+
+    def test_invalid_task_schedule_edits_are_atomic(self):
+        self.login()
+        body = dict(title='Clean a shelf', due_date='2028-02-29', repeat_mode='fixed',
+                    repeat_interval=3, repeat_unit='days')
+        task_id = self.mutate('/api/maintenance', body).json['id']
+        before = self.client.get('/api/maintenance').json['items']
+        for updates in ({'due_date': None}, {'due_date': '2027-02-29'}, {'due_date': '20280229'},
+                        {'repeat_mode': 'sometimes'}, {'repeat_interval': True}, {'repeat_interval': 366},
+                        {'repeat_interval': 0}, {'repeat_unit': 'years'}, {'last_completed': '2028-02-29'}):
+            self.assertEqual(self.mutate(f'/api/maintenance/{task_id}', updates, 'patch').status_code, 400)
+        self.assertEqual(self.client.get('/api/maintenance').json['items'], before)
+
+    def test_calendar_is_owner_only_and_exports_incomplete_dated_tasks(self):
+        path = '/api/maintenance.ics'
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self.login()
+        title = 'Clean, check; rinse\\dry\n' + 'é' * 40
+        for body in (dict(title=title, due_date='2028-02-29', detail='Private notes not exported'),
+                     dict(title='Completed dated job', due_date='2028-02-29', done=True),
+                     dict(title='Undated job')):
+            self.assertEqual(self.mutate('/api/maintenance', body).status_code, 201)
+        calendar = self.client.get(path)
+        self.assertEqual(calendar.status_code, 200)
+        self.assertEqual(calendar.content_type, 'text/calendar; charset=utf-8')
+        self.assertEqual(calendar.headers['Cache-Control'], 'no-store')
+        self.assertTrue(all(len(line) <= 75 for line in calendar.data.split(b'\r\n')))
+        unfolded = calendar.get_data(as_text=True).replace('\r\n ', '')
+        self.assertEqual(unfolded.count('BEGIN:VEVENT'), 1)
+        self.assertIn('DTSTART;VALUE=DATE:20280229\r\n', unfolded)
+        self.assertIn('SUMMARY:Clean\\, check\\; rinse\\\\dry\\n' + 'é' * 40 + '\r\n', unfolded)
+        self.assertNotIn('Private notes not exported', unfolded)
+
+    def test_existing_todo_schema_migrates_without_reseeding(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory:
+            with sqlite3.connect(Path(directory) / 'house.sqlite3') as db:
+                db.execute('CREATE TABLE tasks (id TEXT PRIMARY KEY, done INTEGER NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL)')
+                db.execute("INSERT INTO tasks VALUES ('existing', 1, 'Existing to-do', 'Saved notes')")
+            with create_app({**self.config, 'DATA_DIR': directory}).test_client() as client:
+                headers = {'X-CSRF-Token': client.get('/api/session').json['csrf']}
+                client.post('/api/login', json={'password': 'welcome-home'}, headers=headers)
+                self.assertEqual(client.get('/api/maintenance').json['items'], [
+                    dict(id='existing', done=True, title='Existing to-do', detail='Saved notes', due_date=None,
+                         repeat_mode=None, repeat_interval=None, repeat_unit=None, last_completed=None)])
 
     def test_legacy_checklist_migrates_and_deletions_do_not_reappear(self):
         import sqlite3

@@ -21,14 +21,15 @@ const icons = {
 };
 const icon = (name, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.home}</svg>`;
 const escape = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-const state = {role:'guest', view:'guest', tab:'overview', room:'', devices:[], tasks:{}, guide:null, csrf:'', demo:true, busy:false};
-Object.assign(state, {taskItems:[], editingTask:null, taskDraft:{title:'', detail:''}, guideEditor:null});
+const emptyTask = () => ({title:'', detail:'', due_date:'', repeat_mode:'', repeat_interval:1, repeat_unit:'days'});
+const state = {role:'guest', view:'guest', tab:'overview', room:'', devices:[], guide:null, csrf:'', demo:true, busy:false};
+Object.assign(state, {taskItems:[], taskToday:null, editingTask:null, taskDraft:emptyTask(), guideEditor:null});
 function resetTaskForm() {
-  state.editingTask = null; state.taskDraft = {title:'', detail:''};
+  state.editingTask = null; state.taskDraft = emptyTask();
 }
 async function loadTasks() {
   const maintenance = await api('/maintenance');
-  state.tasks = maintenance.tasks; state.taskItems = maintenance.items;
+  state.taskItems = maintenance.items; state.taskToday = maintenance.today;
 }
 let toastTimer;
 function toast(message, error = false) {
@@ -43,16 +44,15 @@ async function api(path, method = 'GET', body) {
   const result = await response.json();
   if (!response.ok) {
     if (response.status === 401 && path !== '/login') {
-      state.role = 'guest'; state.view = 'guest'; state.devices = []; state.tasks = {}; state.taskItems = []; state.guideEditor = null; resetTaskForm(); render();
+      state.role = 'guest'; state.view = 'guest'; state.devices = []; state.taskItems = []; state.guideEditor = null; resetTaskForm(); render();
     }
     throw new Error(result.error || 'Something went wrong. Please try again.', {cause: result.code});
   }
   return result;
 }
 async function loadOwner() {
-  const [devices, maintenance] = await Promise.all([api('/devices'), api('/maintenance')]);
-  state.devices = devices.devices; state.tasks = maintenance.tasks;
-  state.taskItems = maintenance.items;
+  const [devices] = await Promise.all([api('/devices'), loadTasks()]);
+  state.devices = devices.devices;
 }
 function restoreOwnerLocation() {
   const [tab, query = ''] = location.hash.slice(1).split('?');
@@ -261,19 +261,45 @@ async function publishGuide() {
     }
   }
 }
+const taskDate = value => new Date(value + 'T00:00:00Z').toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric', timeZone:'UTC'});
+function taskGroup(task) {
+  if (task.done) return 'Done';
+  if (!task.due_date) return 'No due date';
+  if (task.due_date < state.taskToday) return 'Overdue';
+  return Date.parse(task.due_date) - Date.parse(state.taskToday) <= 7 * 86400000 ? 'Due soon' : 'Later';
+}
+function taskRow(task) {
+  const repeat = task.repeat_mode ? `Every ${task.repeat_interval} ${task.repeat_interval === 1 ? task.repeat_unit.slice(0,-1) : task.repeat_unit} · ${task.repeat_mode === 'fixed' ? 'Fixed schedule' : 'After completion'}` : '';
+  const info = `<span><strong>${escape(task.title)}</strong>${task.detail ? `<small>${escape(task.detail)}</small>` : ''}${task.due_date ? `<small class="task-due">Due <time datetime="${escape(task.due_date)}">${taskDate(task.due_date)}</time></small>` : ''}${repeat ? `<small>${repeat}</small>` : ''}${task.last_completed ? `<small>Last completed <time datetime="${escape(task.last_completed)}">${taskDate(task.last_completed)}</time></small>` : ''}</span>`;
+  return `<div class="task-row">${repeat ? `<div class="task task-repeat">${info}</div>` : `<label class="task ${task.done ? 'done' : ''}"><input type="checkbox" data-task="${task.id}" ${task.done ? 'checked' : ''}>${info}</label>`}
+      <div class="task-actions">${repeat ? `<button class="text-button" data-complete-task="${task.id}" aria-label="Complete ${escape(task.title)}">Complete</button>` : ''}<button class="text-button" data-edit-task="${task.id}" aria-label="Edit ${escape(task.title)}">Edit</button><button class="text-button" data-delete-task="${task.id}" aria-label="Remove ${escape(task.title)}">Remove</button></div></div>`;
+}
 function maintenancePage() {
   const tasks = state.taskItems;
+  const groups = ['Overdue', 'Due soon', 'Later', 'No due date', 'Done'].map(name => {
+    const items = tasks.filter(task => taskGroup(task) === name).sort((a,b) => (a.due_date || '').localeCompare(b.due_date || ''));
+    return items.length ? `<section class="task-group${name === 'Overdue' ? ' task-overdue' : ''}"><h3>${name}</h3>${items.map(taskRow).join('')}</section>` : '';
+  }).join('');
+  const draft = state.taskDraft;
   return `<div class="page-intro"><span class="eyebrow">A LITTLE CARE, REGULARLY</span><h2>Look after the place.</h2><p>A simple owner-only checklist for the next small jobs.</p></div>
     <div class="maintenance-layout"><section class="card task-card">
-    <div class="section-heading"><h2>House to-dos</h2><span class="tiny-badge">${tasks.filter(task => state.tasks[task.id]).length} of ${tasks.length} done</span></div>
-    ${tasks.map(task => `<div class="task-row"><label class="task ${state.tasks[task.id] ? 'done' : ''}"><input type="checkbox" data-task="${task.id}" ${state.tasks[task.id] ? 'checked' : ''}><span><strong>${escape(task.title)}</strong><small>${escape(task.detail)}</small></span></label>
-      <div class="task-actions"><button class="text-button" data-edit-task="${task.id}" aria-label="Edit ${escape(task.title)}">Edit</button><button class="text-button" data-delete-task="${task.id}" aria-label="Remove ${escape(task.title)}">Remove</button></div></div>`).join('')}
+    <div class="section-heading"><h2>House to-dos</h2><span class="tiny-badge">${tasks.filter(task => task.done).length} of ${tasks.length} done</span></div>
+    ${groups}
     ${tasks.length ? '' : '<p class="muted">Nothing on your list. Add the next small job below.</p>'}
     <form id="task-form" class="task-form"><h3>${state.editingTask ? 'Edit to-do' : 'Add a house to-do'}</h3>
       <label for="task-title">What needs doing?</label><input id="task-title" name="title" data-task-field="title" maxlength="160" required value="${escape(state.taskDraft.title)}" placeholder="e.g. Book the chimney sweep">
       <label for="task-detail">Notes <span class="muted">(optional)</span></label><textarea id="task-detail" name="detail" data-task-field="detail" maxlength="500" rows="2" placeholder="Room, supplies, or who to call">${escape(state.taskDraft.detail)}</textarea>
+      <div class="task-schedule">
+        <div><label for="task-due">Due date ${draft.repeat_mode === 'fixed' ? '' : '<span class="muted">(optional)</span>'}</label><input id="task-due" data-task-field="due_date" type="date" max="9999-12-31" ${draft.repeat_mode === 'fixed' ? 'required' : ''} value="${escape(draft.due_date)}"></div>
+        <div><label for="task-repeat">Repeat</label><select id="task-repeat" data-task-field="repeat_mode"><option value="">Does not repeat</option><option value="fixed" ${draft.repeat_mode === 'fixed' ? 'selected' : ''}>Fixed schedule</option><option value="after_completion" ${draft.repeat_mode === 'after_completion' ? 'selected' : ''}>After completion</option></select></div>
+      </div>
+      ${draft.repeat_mode ? `<div class="task-schedule">
+        <div><label for="task-interval">Repeat every</label><input id="task-interval" data-task-field="repeat_interval" type="number" min="1" max="365" required value="${escape(draft.repeat_interval)}"></div>
+        <div><label for="task-unit">Interval unit</label><select id="task-unit" data-task-field="repeat_unit">${['days','weeks','months'].map(unit => `<option ${draft.repeat_unit === unit ? 'selected' : ''}>${unit}</option>`).join('')}</select></div>
+      </div><p class="small muted">${draft.repeat_mode === 'fixed' ? 'Keeps the original schedule, skipping missed dates when you complete it late.' : 'Starts the next interval on the day you complete it.'}</p>` : ''}
       <div class="task-form-actions"><button class="primary" type="submit">${state.editingTask ? 'Save changes' : 'Add to-do'}</button>${state.editingTask ? '<button type="button" class="text-button" data-action="cancel-task">Cancel</button>' : ''}</div>
-    </form><p class="small muted">Saved on this server, just for you. No deadlines, recurring schedules or reminders are configured.</p></section>
+    </form><p class="small muted">Due soon includes today and the next 7 days. No automatic reminders are sent.</p>
+    <p class="small"><a href="/api/maintenance.ics" download>Download due to-dos (.ics)</a></p></section>
     <article class="card house-note"><span class="note-icon">${icon('lock')}</span><h3>Just for the owner.</h3><p class="muted">Guests can see the published house guide, but not this checklist or your device controls.</p><button class="text-button" data-nav="guide">View shared guide ${icon('arrow')}</button></article></div>`;
 }
 function integrationsPage() {
@@ -346,9 +372,21 @@ document.addEventListener('click', async event => {
   }
   if (button.dataset.editTask) {
     const task = state.taskItems.find(item => item.id === button.dataset.editTask);
-    state.editingTask = task.id; state.taskDraft = {title:task.title, detail:task.detail}; render();
+    state.editingTask = task.id;
+    state.taskDraft = {title:task.title, detail:task.detail, due_date:task.due_date ?? '', repeat_mode:task.repeat_mode ?? '',
+      repeat_interval:task.repeat_interval ?? 1, repeat_unit:task.repeat_unit ?? 'days'};
+    render();
     document.querySelector('#task-title').focus();
   }
+  if (button.dataset.completeTask) await runChange(async () => {
+    const id = button.dataset.completeTask;
+    const previous = state.taskItems.find(task => task.id === id);
+    await api(`/maintenance/${id}`,'PATCH',{done:true});
+    await loadTasks();
+    const next = state.taskItems.find(task => task.id === id);
+    if (state.editingTask === id && state.taskDraft.due_date === (previous.due_date ?? '')) state.taskDraft.due_date = next.due_date;
+    toast(`To-do completed · next due ${taskDate(next.due_date)}`);
+  });
   if (button.dataset.action === 'cancel-task') { resetTaskForm(); render(); }
   if (button.dataset.deleteTask) {
     const task = state.taskItems.find(item => item.id === button.dataset.deleteTask);
@@ -371,7 +409,7 @@ document.addEventListener('click', async event => {
     history.replaceState({},'',state.view === 'guest' ? '/guest' : '/owner'); render('#main-heading'); window.scrollTo(0,0);
   }
   if (button.dataset.action === 'logout') await runChange(async () => {
-    await api('/logout','POST',{}); Object.assign(state, await api('/session')); state.view = 'guest'; state.tab = 'overview'; state.devices=[]; state.tasks={}; state.taskItems=[]; state.guideEditor=null; resetTaskForm(); history.replaceState({},'','/guest'); toast('Signed out. You’re in the guest view.');
+    await api('/logout','POST',{}); Object.assign(state, await api('/session')); state.view = 'guest'; state.tab = 'overview'; state.devices=[]; state.taskItems=[]; state.guideEditor=null; resetTaskForm(); history.replaceState({},'','/guest'); toast('Signed out. You’re in the guest view.');
   });
   if (button.dataset.power) await runChange(async () => {
     const device = state.devices.find(item => item.id === button.dataset.power);
@@ -390,6 +428,7 @@ document.addEventListener('click', async event => {
 });
 document.addEventListener('change', async event => {
   const input = event.target;
+  if (input.dataset.taskField === 'repeat_mode') { state.taskDraft.repeat_mode = input.value; render(); }
   if (input.dataset.setting) await runChange(async () => {
     const device = state.devices.find(item => item.id === input.dataset.device);
     const setting = input.dataset.setting;
@@ -397,7 +436,7 @@ document.addEventListener('change', async event => {
     const response = await api(`/devices/${device.id}`,'PATCH',{[setting]:value}); Object.assign(device,response.device); toast(`${device.name} updated · demo saved`);
   });
   if (input.dataset.task) await runChange(async () => {
-    await api(`/maintenance/${input.dataset.task}`,'PATCH',{done:input.checked}); state.tasks[input.dataset.task]=input.checked; toast('House checklist saved');
+    await api(`/maintenance/${input.dataset.task}`,'PATCH',{done:input.checked}); await loadTasks(); toast('House checklist saved');
   });
 });
 document.addEventListener('input', event => {
@@ -418,7 +457,10 @@ document.addEventListener('submit', async event => {
   event.preventDefault();
   await runChange(async () => {
     const editing = state.editingTask;
-    await api(editing ? `/maintenance/${editing}` : '/maintenance', editing ? 'PATCH' : 'POST', state.taskDraft);
+    const draft = state.taskDraft;
+    const body = {title:draft.title, detail:draft.detail, due_date:draft.due_date || null, repeat_mode:draft.repeat_mode || null,
+      repeat_interval:draft.repeat_mode ? Number(draft.repeat_interval) : null, repeat_unit:draft.repeat_mode ? draft.repeat_unit : null};
+    await api(editing ? `/maintenance/${editing}` : '/maintenance', editing ? 'PATCH' : 'POST', body);
     resetTaskForm(); await loadTasks(); toast(editing ? 'To-do updated' : 'To-do added');
   });
 });
