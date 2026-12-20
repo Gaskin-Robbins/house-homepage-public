@@ -227,11 +227,12 @@ class HouseTests(unittest.TestCase):
         house = json.loads(self.app.config['HOUSE_CONFIG'].read_text(encoding='utf-8'))
         self.app.config['HOUSE_CONFIG'] = path
         house.pop('guest_url', None)
-        for override, expected, qr_options in (
-            (None, 'https://house.example.org:9443/guest', {}),
-            ('https://stay.example.org/guest?from=card&lang=en', 'https://stay.example.org/guest?from=card&lang=en', {}),
-            ('http://127.0.0.1:8765/guest', 'http://127.0.0.1:8765/guest', {}),
-            ('https://stay.example.org/案内', 'https://stay.example.org/案内', {'encoding': 'utf-8', 'eci': True}),
+        for override, expected in (
+            (None, 'https://house.example.org:9443/guest'),
+            ('https://stay.example.org/guest?from=card&lang=en', 'https://stay.example.org/guest?from=card&lang=en'),
+            ('http://127.0.0.1:8765/guest', 'http://127.0.0.1:8765/guest'),
+            ('https://例え.example.org:8443/雪%2Fguest?q=café&lang=日本#入口',
+             'https://xn--r8jz45g.example.org:8443/%E9%9B%AA%2Fguest?q=caf%C3%A9&lang=%E6%97%A5%E6%9C%AC#%E5%85%A5%E5%8F%A3'),
         ):
             with self.subTest(override=override):
                 if override:
@@ -245,7 +246,7 @@ class HouseTests(unittest.TestCase):
                 uri = unescape(match[1])
                 svg = ElementTree.fromstring(unquote(uri.split(',', 1)[1]))
                 self.assertEqual(svg.tag, '{http://www.w3.org/2000/svg}svg')
-                self.assertEqual(uri, segno.make_qr(expected, **qr_options).svg_data_uri(light="#fff"))
+                self.assertEqual(uri, segno.make_qr(expected).svg_data_uri(light="#fff"))
 
     def test_house_guide_rejects_duplicate_fields(self):
         path = Path(self.directory.name) / 'house.json'

@@ -22,6 +22,7 @@ import segno
 from flask import Flask, Response, jsonify, render_template, request, send_from_directory, session
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.urls import iri_to_uri
 
 from devices import MockDevices, load_device_inventory
 from systems import init_systems_db, register_systems_routes
@@ -368,11 +369,14 @@ def create_app(config=None):
         except ValueError as error:
             return render_template("arrival-card.html", error=str(error)), 503
         guest_url = house.get("guest_url", request.url_root + "guest")
-        qr_options = {} if guest_url.isascii() else {"encoding": "utf-8", "eci": True}
         try:
-            qr = segno.make_qr(guest_url, **qr_options).svg_data_uri(light="#fff")
+            if not guest_url.isascii():
+                guest_url = iri_to_uri(guest_url)
+            qr = segno.make_qr(guest_url).svg_data_uri(light="#fff")
         except segno.DataOverflowError:
             return render_template("arrival-card.html", error="The guide URL is too long. Ask your host to set a shorter guest_url."), 503
+        except ValueError:
+            return render_template("arrival-card.html", error="The guide URL could not be encoded. Ask your host to check guest_url."), 503
         return render_template("arrival-card.html", house=house, guest_url=guest_url, qr=qr)
 
     def guide_is_writable():
