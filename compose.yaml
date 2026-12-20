@@ -10,6 +10,8 @@ services:
       OWNER_PASSWORD: "${OWNER_PASSWORD:-}"
       SESSION_SECRET: "${SESSION_SECRET:-}"
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      HA_URL: "${HA_URL:-}"
+      HA_TOKEN: "${HA_TOKEN:-}"
       CONFIG_DIR: /house-config
       CHECKOUT_CONFIG_DIR: /checkout-config
     volumes:

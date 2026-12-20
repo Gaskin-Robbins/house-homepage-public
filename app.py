@@ -25,7 +25,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.urls import iri_to_uri
 
-from devices import MockDevices, load_device_inventory
+from devices import DeviceAdapter, DeviceBackendError, HomeAssistantAdapter, MockDevices, load_device_inventory
 from systems import init_systems_db, register_systems_routes
 from todos import calendar_text, parse_due_date, roll_due_date, valid_recurrence
 
@@ -252,6 +252,8 @@ def create_app(config=None):
         DATA_DIR=os.environ.get("DATA_DIR", str(ROOT / "data")),
         HOUSE_CONFIG=config_path("house.json"),
         DEVICE_CONFIG=config_path("devices.json"),
+        HA_URL=os.environ.get("HA_URL", ""),
+        HA_TOKEN=os.environ.get("HA_TOKEN", ""),
         DEMO_MODE=os.environ.get("DEMO_MODE", "true").lower() == "true",
         OWNER_PASSWORD=os.environ.get("OWNER_PASSWORD", ""),
         SECRET_KEY=os.environ.get("SESSION_SECRET", ""),
@@ -295,7 +297,15 @@ def create_app(config=None):
         )
     except ValueError as error:
         raise RuntimeError(f"Check {device_path.name}: {error}") from None
-    adapter = MockDevices(database, inventory)
+    ha_url, ha_token = app.config["HA_URL"], app.config["HA_TOKEN"]
+    adapter: DeviceAdapter
+    if ha_url.strip() and ha_token.strip():
+        try:
+            adapter = HomeAssistantAdapter(ha_url, ha_token, inventory if device_path.name != "devices.example.json" else [])
+        except ValueError as error:
+            raise RuntimeError(str(error)) from None
+    else:
+        adapter = MockDevices(database, inventory)
     app.extensions["devices"] = adapter
     with sqlite3.connect(database) as db:
         db.execute("BEGIN IMMEDIATE")
@@ -544,7 +554,7 @@ def create_app(config=None):
     @app.get("/api/devices")
     @owner_only
     def devices():
-        return jsonify(devices=adapter.list_devices(), provider="mock")
+        return jsonify(adapter.snapshot())
 
     @app.patch("/api/devices/<device_id>")
     @owner_only
@@ -558,6 +568,8 @@ def create_app(config=None):
             return jsonify(error="Device not found."), 404
         except ValueError as error:
             return jsonify(error=str(error)), 400
+        except DeviceBackendError as error:
+            return jsonify(error=str(error), code="device_backend_error"), 503
 
     @app.post("/api/scenes/<name>")
     @owner_only
@@ -566,6 +578,8 @@ def create_app(config=None):
             return jsonify(devices=adapter.scene(name))
         except ValueError as error:
             return jsonify(error=str(error)), 400
+        except DeviceBackendError as error:
+            return jsonify(error=str(error), code="device_backend_error"), 503
 
     def house_today():
         zone = utc_timezone.utc

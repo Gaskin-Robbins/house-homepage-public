@@ -1,6 +1,6 @@
 # Our house
 
-A quiet, self-hosted place for everyday home controls and a welcoming guest guide. Six mock devices let you try the house before real hardware exists. No cloud account, external fonts, or build toolchain required.
+A quiet, self-hosted place for everyday home controls and a welcoming guest guide. Six mock devices let you try the house before real hardware exists; you can opt in to Home Assistant when you’re ready. No cloud account, external fonts, or build toolchain required.
 
 ## Try it locally
 
@@ -36,7 +36,7 @@ Open **http://127.0.0.1:8765** and use the same demo sign-in. Keep the demo on l
 - In the owner workspace, open **House guide** to edit the guide JSON, see a live guest preview, and publish when it validates.
 - Sign out: guest sessions cannot read or change device/checklist APIs.
 
-Scenes are explicit presets, not schedules. Morning turns on indoor lights at 80%; evening turns on all lights at 45%; away turns all lights/fans off and sets climate to 78°F auto. Other scenes set climate to 72°F auto and turn the fan off. Temperature readings are fixed simulated values; changing a target doesn't simulate the physical room heating or cooling.
+Mock scenes are explicit presets, not schedules. Morning turns on indoor lights at 80%; evening turns on all lights at 45%; away turns all lights/fans off and sets climate to 78°F auto. Other scenes set climate to 72°F auto and turn the fan off. Mock temperature readings are fixed; changing a target doesn't simulate the physical room heating or cooling.
 
 ## House details
 
@@ -108,7 +108,7 @@ Point `house.home.arpa` at the host's LAN IP in local DNS (or in each client's h
 
 **Tailscale Serve:** On a host already joined to your tailnet, run `tailscale serve --bg http://127.0.0.1:8765` and open the private HTTPS URL it prints. You may need to enable HTTPS for your tailnet. Restrict access with Tailscale policies; don't use Tailscale Funnel. If you set `PORT=8080`, run `tailscale serve --bg http://127.0.0.1:8080` instead (or use `127.0.0.1:8080` in the Caddyfile above).
 
-For non-Docker deployment, set `DEMO_MODE=false`, `OWNER_PASSWORD`, `SESSION_SECRET`, and optionally `CONFIG_DIR`, `PORT` (default 8765), and `DATA_DIR`, then run `./start.sh` under your service manager. Keep the default loopback `HOST` and use the same HTTPS proxy/Serve approach above. The shell runner does **not** read `.env`; export those variables first. Network mode fails closed if credentials are missing. Non-demo mode still uses **mock devices**; it disables the demo password, not the mock adapter. Network access and homelab/Tailscale routing need verification on the actual host after the move.
+For non-Docker deployment, set `DEMO_MODE=false`, `OWNER_PASSWORD`, `SESSION_SECRET`, and optionally `CONFIG_DIR`, `PORT` (default 8765), and `DATA_DIR`, then run `./start.sh` under your service manager. Keep the default loopback `HOST` and use the same HTTPS proxy/Serve approach above. The shell runner does **not** read `.env`; export those variables first. Network mode fails closed if credentials are missing. Device backend selection is independent of demo mode. Network access and homelab/Tailscale routing need verification on the actual host after the move.
 
 ### Backups and operations
 
@@ -181,11 +181,22 @@ cp config/devices.example.json config/devices.json
 
 Edit `config/devices.json` to add, remove, reorder, or rename devices. Each entry needs a unique `id` (lowercase letters, digits, and hyphens, for example `hall-lamp`), a display `name`, a `room`, and a `kind` of `light`, `climate`, or `fan`. Use the room name `Outside` for lights the Good morning scene should leave off. Keep the same ID and kind when renaming or moving a device to keep its saved settings.
 
-Unlike the guest guide, the device list is read at startup. Save the file, stop the server with Ctrl+C, then restart it as before and refresh **Owner space**. If startup reports a device configuration error, fix the indicated entry and restart again. Remove `config/devices.json` to go back to the default inventory. Back up your custom file if you want to keep it. These devices are still simulated; no hardware credentials or addresses go in this file.
+Unlike the guest guide, the device list is read at startup. Save the file, stop the server with Ctrl+C, then restart it as before and refresh **Owner space**. If startup reports a device configuration error, fix the indicated entry and restart again. Remove `config/devices.json` to go back to the default inventory. Back up your custom file if you want to keep it. Optional Home Assistant entity mappings are ignored in mock mode; no hardware credentials or addresses go in this file.
 
-## Real integrations later
+## Connect Home Assistant
 
-`devices.py` defines the small `DeviceAdapter` protocol: `list_devices`, `update`, and `scene`. Implement it for Home Assistant, MQTT, or the eventual device platform and inject it where `MockDevices` is constructed in `app.py`. Keep credentials server-side. Return the same device shape (stable ID, room, kind, power and kind-specific settings) to keep the dashboard unchanged. Add timeouts, offline status, and integration-specific validation before attaching hardware. The current adapter persists simulated state to SQLite and makes scene updates in a transaction. No integrations connect to the real world today.
+1. In Home Assistant, create a **Long-Lived Access Token** in your user profile. Set `HA_URL` to the Home Assistant base URL (for example, `https://ha.example.org`, without `/api`) and `HA_TOKEN` to that token. Both must be set to enable the integration. Use a trusted HTTPS endpoint where possible and a unique homepage owner password before connecting real hardware. The homepage server/container must be able to reach this URL; to use the quick link, the owner’s browser needs to be able to reach it too.
+2. For Compose, set the variables in your untracked `.env` and re-create the container with `docker compose up --build -d`. For native installs, set them in your service manager or export them in the shell before running `./start.sh` (including Git Bash on Windows). Never put the token in JSON, the browser, screenshots, or Git.
+3. Copy `config/devices.example.json` to `devices.json` in your private `CONFIG_DIR` (or to the ignored `config/devices.json`). Replace the example `entity_id` values with your own from **Developer tools → States**. Only explicitly mapped entries appear in the Home Assistant dashboard; the bundled example is never used to control hardware. Restart after changing mappings.
+
+| Entry kind | Home Assistant entity | Controls |
+| --- | --- | --- |
+| `light` | `light.*` | On/off and brightness if supported |
+| `climate` | `climate.*` | Supported HVAC modes and a single target where supported, in Home Assistant’s temperature unit |
+| `fan` | `fan.*` or `switch.*` | On/off, plus speed for variable-speed fans |
+| `scene` | `scene.*` | Assign the ID `morning`, `evening`, or `away` to map the corresponding Quick Scene button; its behavior comes from Home Assistant |
+
+In **Owner space → Connections**, check the active backend, recheck its connection, or open Home Assistant. An unavailable Home Assistant pauses live controls without falling back to mock data. If only a mapped device is missing or unavailable, its card has no controls. Guest sessions cannot read backend details or control devices. To go back to independent mock devices, remove either HA environment variable and restart.
 
 ### Development and checks
 
