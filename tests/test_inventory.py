@@ -235,6 +235,18 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(response.data, contents)
         self.assertIn('filename=document.pdf', response.headers['Content-Disposition'])
 
+    def test_high_resolution_photo_is_accepted_but_decompression_bombs_are_not(self):
+        self.login()
+        with Image.new('L', (8000, 6000)) as image, io.BytesIO() as output:
+            image.save(output, 'PNG')
+            contents = output.getvalue()
+        self.assertLess(len(contents), MAX_FILE_BYTES)
+        result = self.upload(contents, 'example-large-photo.png')
+        self.assertEqual(result.status_code, 201, result.json)
+        with patch.object(Image, 'MAX_IMAGE_PIXELS', 20_000_000):
+            self.assertEqual(self.upload(contents, 'example-large-photo.png').status_code, 415)
+        self.assertEqual(len(self.client.get(SAMPLE).json['attachments']), 1)
+
     def test_invalid_attachments_do_not_write(self):
         self.login()
         png = document('PNG')

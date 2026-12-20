@@ -166,8 +166,6 @@ def matches_contents(content, image_format):
         return bool(re.match(rb"%PDF-(?:1\.[0-7]|2\.0)(?:\r|\n)", content) and content.rstrip().endswith(b"%%EOF"))
     try:
         with Image.open(io.BytesIO(content), formats=[image_format]) as image:
-            if image.width * image.height > 40_000_000:
-                return False
             image.verify()
         with Image.open(io.BytesIO(content), formats=[image_format]) as image:
             image.load()
