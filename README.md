@@ -31,6 +31,7 @@ Open **http://127.0.0.1:8765** and use the same demo sign-in. Keep the demo on l
 - Complete owner-only maintenance tasks and refresh to see them saved.
 - Add, edit, complete and remove your own house to-dos with optional notes. The three starting examples can be changed or removed; deletions stay deleted after restart. To-dos are private to the owner, without due dates or automatic recurring reminders.
 - Open the guest guide for upcoming trash pickup, house care, and contacts.
+- In the owner workspace, open **House guide** to edit the guide JSON, see a live guest preview, and publish when it validates.
 - Sign out: guest sessions cannot read or change device/checklist APIs.
 
 Scenes are explicit presets, not schedules. Morning turns on indoor lights at 80%; evening turns on all lights at 45%; away turns all lights/fans off and sets climate to 78°F auto. Other scenes set climate to 72°F auto and turn the fan off. Temperature readings are fixed simulated values; changing a target doesn't simulate the physical room heating or cooling.
@@ -38,6 +39,8 @@ Scenes are explicit presets, not schedules. Morning turns on indoor lights at 80
 ## House details
 
 To customize the guide in this checkout, copy `config/house.example.json` to `config/house.json` and restart once to select the new file. Subsequent changes are picked up on refresh at **http://127.0.0.1:8765**. For a separate private folder, follow the workflow below instead. The guide is **guest-visible**: never put passwords, door codes, or private notes in it.
+
+In **Owner space → House guide**, the editor checks your draft and shows a live guest preview without changing what guests see. **Publish guide** saves valid changes to `house.json`: in `CONFIG_DIR` when set, otherwise in the checkout configuration directory. It never modifies the bundled example. **Revision history** records each in-app publication and lets you load that version or the immediately preceding text into a draft; loading does not publish it. History lives in the app's SQLite data, not in the config file. **Export published JSON** downloads the current guide without calculated pickup dates; keep exports private and out of this public repository.
 
 - Set `name`, `tagline`, and `welcome` for your house. Set `timezone` to an IANA timezone, for example `America/New_York`.
 - In `pickup`, set `weekday` to a number from `0` (Monday) to `6` (Sunday); for example, Friday at 8 AM is `"weekday": 4, "time": "8:00 AM"`. Update `bins` and `instructions` too. Pickup is weekly in the house timezone and says Today for the whole collection day. Holidays, alternating recycling weeks, and live municipal schedules aren't implemented.
@@ -62,7 +65,7 @@ CONFIG_DIR="$(cd ../house-private && pwd)" ./start.sh
 
 For each file, the app looks first in `CONFIG_DIR`, then in the app checkout's `config/`, then uses its bundled example. A private directory may contain only one of the two files. An invalid file is reported rather than silently replaced by an example. Restart to select a newly added or removed file, or after changing the device inventory; edits to the selected house guide need only a refresh.
 
-With Docker Compose, set `CONFIG_DIR` in your ignored `.env` to the **absolute host path** of the private folder. Compose mounts both the private folder and the checkout's `config/` read-only, so a missing private file still falls back to the checkout and then to the examples bundled in the image. Keep any additional homelab files in the private checkout and use them from your deployment tooling, not the app codebase. Keep `.env`, passwords, and session secrets out of both repositories.
+With Docker Compose, set `CONFIG_DIR` in your ignored `.env` to the **absolute host path** of the private folder. Compose mounts both the private folder and the checkout's `config/` read-only, so a missing private file still falls back to the checkout and then to the examples bundled in the image. The owner editor shows a read-only notice and still lets you export the guide. Edit the file on the host, then refresh; restart the app if you added a new override. Keep any additional homelab files in the private checkout and use them from your deployment tooling, not the app codebase. Keep `.env`, passwords, and session secrets out of both repositories.
 
 ### Replace the local owner password
 

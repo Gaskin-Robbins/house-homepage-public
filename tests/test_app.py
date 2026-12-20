@@ -179,6 +179,92 @@ class HouseTests(unittest.TestCase):
         self.assertEqual(guide.json['code'], 'invalid_house_guide')
         self.assertIn('pickup.weekday appears more than once', guide.json['error'])
 
+    def test_owner_guide_preview_publish_history_and_export(self):
+        private = Path(self.directory.name) / 'private'
+        private.mkdir()
+        options = {key: value for key, value in self.config.items() if key != 'HOUSE_CONFIG'}
+        with mock.patch.dict('os.environ', CONFIG_DIR=str(private), CHECKOUT_CONFIG_DIR=self.directory.name):
+            self.app = create_app(options)
+            self.client = self.app.test_client()
+            self.csrf = self.client.get('/api/session').json['csrf']
+            base = '/api/owner/guide'
+            for suffix in ['', '/export', '/revisions/1']:
+                self.assertEqual(self.client.get(base + suffix).status_code, 401)
+            for suffix in ['/preview', '/publish']:
+                self.assertEqual(self.mutate(base + suffix, {'source': '{}'}).status_code, 401)
+            self.login()
+            initial = self.client.get(base).json
+            self.assertTrue(initial['writable'])
+            self.assertEqual(initial['revisions'], [])
+            draft = json.loads(initial['source'])
+            original_name = draft['name']
+            draft['name'] = 'Example weekend cottage'
+            draft['welcome'] = 'A' * 9000
+            source = json.dumps(draft)
+            self.assertEqual(self.mutate(base + '/publish', {'source': source}, csrf='wrong').status_code, 403)
+            invalid = self.mutate(base + '/preview', {'source': '{"name":'})
+            self.assertEqual(invalid.status_code, 400)
+            self.assertIn('line 1, column', invalid.json['error'])
+            invalid = self.mutate(base + '/publish', {'source': json.dumps({**draft, 'timezone': 'not-a-timezone'})})
+            self.assertEqual(invalid.status_code, 400)
+            self.assertIn('timezone', invalid.json['error'])
+            preview = self.mutate(base + '/preview', {'source': source})
+            self.assertEqual(preview.status_code, 200, preview.json)
+            self.assertIn('date', preview.json['guide']['pickup'])
+            self.assertEqual(preview.json['guide']['name'], draft['name'])
+            self.assertEqual(self.client.get('/api/guide').json['name'], original_name)
+            self.assertFalse((private / 'house.json').exists())
+
+            result = self.mutate(base + '/publish', {'source': source})
+            self.assertEqual(result.status_code, 200, result.json)
+            self.assertEqual(json.loads((private / 'house.json').read_bytes()), draft)
+            self.assertEqual(self.app.test_client().get('/api/guide').json, result.json['guide'])
+            revision, = result.json['revisions']
+            self.assertEqual(revision['name'], draft['name'])
+            history = self.client.get(f"{base}/revisions/{revision['id']}").json
+            self.assertEqual(json.loads(history['source']), draft)
+            self.assertEqual(history['previous_source'], initial['source'])
+            self.assertEqual(self.client.get(f'{base}/revisions/404').status_code, 404)
+            export = self.client.get(base + '/export')
+            self.assertEqual(export.headers['Content-Disposition'], 'attachment; filename="house.json"')
+            self.assertEqual(export.json, draft)
+            self.assertEqual(self.mutate(base + '/publish', {'source': source}).json['revisions'], [revision])
+
+            self.app = create_app(options)
+            self.client = self.app.test_client()
+            self.csrf = self.client.get('/api/session').json['csrf']
+            self.login()
+            self.assertEqual(self.client.get(base + '/export').json, draft)
+            self.assertEqual(self.client.get(base).json['revisions'], [revision])
+
+    def test_read_only_guide_keeps_guest_view_and_export_without_writing(self):
+        private = Path(self.directory.name) / 'private'
+        private.mkdir()
+        path = private / 'house.json'
+        path.write_bytes((SAMPLES / 'house.example.json').read_bytes())
+        self.app = create_app({**self.config, 'HOUSE_CONFIG': path})
+        self.client = self.app.test_client()
+        self.csrf = self.client.get('/api/session').json['csrf']
+        self.login()
+        base = '/api/owner/guide'
+        original = path.read_text(encoding='utf-8')
+        draft = {**json.loads(original), 'name': 'Example porch house'}
+        with mock.patch('app.os.access', return_value=False):
+            status = self.client.get(base).json
+            self.assertFalse(status['writable'])
+            self.assertIn('read-only', status['warning'])
+            self.assertEqual(self.client.get(base + '/export').status_code, 200)
+            result = self.mutate(base + '/publish', {'source': json.dumps(draft)})
+            self.assertEqual(result.status_code, 409)
+            self.assertEqual(result.json['code'], 'read_only_guide')
+        with mock.patch('app.os.replace', side_effect=PermissionError):
+            result = self.mutate(base + '/publish', {'source': json.dumps(draft)})
+            self.assertEqual(result.status_code, 409)
+        self.assertEqual(path.read_text(encoding='utf-8'), original)
+        self.assertEqual(list(private.iterdir()), [path])
+        self.assertEqual(self.client.get(base).json['revisions'], [])
+        self.assertEqual(self.client.get('/api/guide').json['name'], json.loads(original)['name'])
+
     def test_login_csrf_rotation_and_logout_revoke_access(self):
         self.assertEqual(self.mutate('/api/login', {'password': 'wrong'}).status_code, 401)
         self.assertEqual(self.mutate('/api/login', {'password': 'welcome-home'}, csrf='bad-token').status_code, 403)
