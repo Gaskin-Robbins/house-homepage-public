@@ -11,6 +11,7 @@ import stat
 import tempfile
 import threading
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone as utc_timezone
 from functools import wraps
 from pathlib import Path
@@ -78,6 +79,20 @@ def valid_guest_url(value):
                 and (parsed.port is None or parsed.port > 0))
     except ValueError:
         return False
+
+
+def guest_url_to_uri(value):
+    if value.isascii():
+        return value
+    parts = urlsplit(value)
+    host, separator, port = parts.netloc.partition(":")
+    if not host.isascii():
+        host = ".".join(
+            label if label.isascii() else "xn--" + unicodedata.normalize("NFC", label).lower().encode("punycode").decode("ascii")
+            for label in host.split(".")
+        )
+        value = parts._replace(netloc=f"{host}{separator}{port}").geturl()
+    return iri_to_uri(value)
 
 
 def parse_house_source(source):
@@ -370,8 +385,7 @@ def create_app(config=None):
             return render_template("arrival-card.html", error=str(error)), 503
         guest_url = house.get("guest_url", request.url_root + "guest")
         try:
-            if not guest_url.isascii():
-                guest_url = iri_to_uri(guest_url)
+            guest_url = guest_url_to_uri(guest_url)
             qr = segno.make_qr(guest_url).svg_data_uri(light="#fff")
         except segno.DataOverflowError:
             return render_template("arrival-card.html", error="The guide URL is too long. Ask your host to set a shorter guest_url."), 503

@@ -235,6 +235,7 @@ class HouseTests(unittest.TestCase):
             ('http://127.1/guest', 'http://127.1/guest'),
             ('https://例え.example.org:8443/雪%2Fguest?q=café&lang=日本#入口',
              'https://xn--r8jz45g.example.org:8443/%E9%9B%AA%2Fguest?q=caf%C3%A9&lang=%E6%97%A5%E6%9C%AC#%E5%85%A5%E5%8F%A3'),
+            ('https://straße.example/guest', 'https://xn--strae-oqa.example/guest'),
         ):
             with self.subTest(override=override):
                 if override:
