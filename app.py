@@ -364,8 +364,9 @@ def create_app(config=None):
         except ValueError as error:
             return render_template("arrival-card.html", error=str(error)), 503
         guest_url = house.get("guest_url", request.url_root + "guest")
+        qr_options = {} if guest_url.isascii() else {"encoding": "utf-8", "eci": True}
         try:
-            qr = segno.make_qr(guest_url).svg_data_uri(light="#fff")
+            qr = segno.make_qr(guest_url, **qr_options).svg_data_uri(light="#fff")
         except segno.DataOverflowError:
             return render_template("arrival-card.html", error="The guide URL is too long. Ask your host to set a shorter guest_url."), 503
         return render_template("arrival-card.html", house=house, guest_url=guest_url, qr=qr)
