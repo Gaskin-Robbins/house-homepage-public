@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 import zoneinfo
@@ -286,6 +287,45 @@ class HouseTests(unittest.TestCase):
         self.assertIn('changed since you opened it', result.json['error'])
         self.assertEqual(json.loads(path.read_bytes()), first)
         self.assertEqual(len(self.client.get(url).json['revisions']), 1)
+
+    def test_failed_guide_revision_commit_restores_publication_and_allows_retry(self):
+        class FailingCommit(sqlite3.Connection):
+            def commit(self):
+                raise sqlite3.OperationalError('Example commit failure')
+
+        connect = sqlite3.connect
+        root = Path(self.directory.name)
+        options = {key: value for key, value in self.config.items() if key != 'HOUSE_CONFIG'}
+        for existing in (True, False):
+            with self.subTest(existing=existing):
+                directory = root / str(existing)
+                directory.mkdir()
+                path = directory / 'house.json'
+                if existing:
+                    path.write_bytes((SAMPLES / 'house.example.json').read_bytes())
+                with mock.patch.dict('os.environ', CONFIG_DIR=str(directory), CHECKOUT_CONFIG_DIR=str(directory)):
+                    self.app = create_app({**options, 'DATA_DIR': directory / 'data'})
+                self.client = self.app.test_client()
+                self.csrf = self.client.get('/api/session').json['csrf']
+                self.login()
+                url = '/api/owner/guide'
+                initial = self.client.get(url).json
+                draft = {**json.loads(initial['source']), 'name': 'Example garden house'}
+                payload = {'source': json.dumps(draft), 'base': initial['base']}
+                with mock.patch('app.sqlite3.connect', side_effect=lambda *args: connect(*args, factory=FailingCommit)):
+                    result = self.mutate(url + '/publish', payload)
+                self.assertEqual(result.status_code, 503)
+                self.assertEqual(path.exists(), existing)
+                if existing:
+                    self.assertEqual(path.read_text(encoding='utf-8'), initial['source'])
+                self.assertEqual(self.client.get(url).json, initial)
+                self.assertEqual(self.client.get('/api/guide').json['name'], json.loads(initial['source'])['name'])
+                result = self.mutate(url + '/publish', payload)
+                self.assertEqual(result.status_code, 200, result.json)
+                revision, = result.json['revisions']
+                saved = self.client.get(f"{url}/revisions/{revision['id']}").json
+                self.assertEqual(saved['previous_source'], initial['source'])
+                self.assertEqual(json.loads(path.read_bytes()), draft)
 
     def test_login_csrf_rotation_and_logout_revoke_access(self):
         self.assertEqual(self.mutate('/api/login', {'password': 'wrong'}).status_code, 401)

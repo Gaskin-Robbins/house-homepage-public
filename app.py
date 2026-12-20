@@ -379,6 +379,7 @@ def create_app(config=None):
             if base != guide_version(previous):
                 return jsonify(error="The published guide changed since you opened it. Copy your draft before reloading. You can export the latest JSON to compare."), 409
             if current_path != guide_target or source != previous:
+                replaced = False
                 try:
                     with sqlite3.connect(database) as db:
                         db.execute(
@@ -386,11 +387,22 @@ def create_app(config=None):
                             (datetime.now(utc_timezone.utc).isoformat(), parsed[0]["name"], source, previous),
                         )
                         atomic_write_guide(guide_target, source)
+                        replaced = True
+                        db.commit()
                 except OSError:
                     return jsonify(error=GUIDE_READ_ONLY, code="read_only_guide"), 409
                 except sqlite3.Error:
+                    if replaced:
+                        try:
+                            if current_path == guide_target:
+                                atomic_write_guide(guide_target, previous)
+                            else:
+                                guide_target.unlink(missing_ok=True)
+                        except OSError:
+                            app.logger.error("Could not restore the guide after a failed revision commit.")
+                            return jsonify(error="Could not save the revision or restore the guide. Check house.json on the host."), 503
                     app.logger.error("Could not save the guide revision.")
-                    return jsonify(error="Could not save the guide revision. Refresh to check the published guide before trying again."), 503
+                    return jsonify(error="Could not save the guide revision. The published guide was not changed; try again."), 503
                 app.config["HOUSE_CONFIG"] = guide_target
             return jsonify(source=source, base=guide_version(source), guide=present_house_guide(*parsed), revisions=guide_revisions())
 
