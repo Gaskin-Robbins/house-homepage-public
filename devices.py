@@ -324,6 +324,7 @@ class HomeAssistantAdapter:
                 raise ValueError("Choose a supported fan speed.")
             if on is False:
                 self._service(entity, "turn_off")
+                current["speed"] = None
             elif speed is not None:
                 self._service(entity, "turn_on", percentage=FAN_PERCENTAGES[speed])
                 current["speed"] = speed

@@ -161,6 +161,21 @@ class HomeAssistantTests(unittest.TestCase):
                                               for service in expected])
                 self.calls.clear()
 
+    def test_turning_off_fan_clears_speed_so_the_same_speed_can_be_selected_again(self):
+        self.login()
+        path = '/api/devices/fan'
+        stopped = self.mutate(path, {'on': False}, 'patch')
+        self.assertEqual(stopped.status_code, 200)
+        self.assertIsNone(stopped.json['device']['speed'])
+        restarted = self.mutate(path, {'speed': 'medium'}, 'patch')
+        self.assertEqual(restarted.status_code, 200)
+        self.assertTrue(restarted.json['device']['on'])
+        self.assertEqual(restarted.json['device']['speed'], 'medium')
+        self.assertEqual(self.calls, [
+            ('services/fan/turn_off', {'entity_id': 'fan.ceiling'}),
+            ('services/fan/turn_on', {'entity_id': 'fan.ceiling', 'percentage': 66}),
+        ])
+
     def test_rejected_credentials_and_invalid_json_report_sanitized_unavailable_status(self):
         self.login()
         self.open.side_effect = HTTPError(f'{URL}/api/states', 401, TOKEN, {}, io.BytesIO(TOKEN.encode()))
