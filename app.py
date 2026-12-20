@@ -60,7 +60,7 @@ def resolve_port(value=None):
     return port
 
 
-def parse_house_guide(source):
+def parse_house_source(source):
     class GuideObject(dict):
         def __init__(self, pairs):
             super().__init__()
@@ -71,11 +71,15 @@ def parse_house_guide(source):
                 self[field] = value
 
     try:
-        house = json.loads(source, object_pairs_hook=GuideObject)
+        return json.loads(source, object_pairs_hook=GuideObject)
     except json.JSONDecodeError as error:
         raise ValueError(f"Invalid JSON at line {error.lineno}, column {error.colno}.") from error
     except (ValueError, RecursionError) as error:
         raise ValueError("JSON contains a value that is too large or deeply nested.") from error
+
+
+def parse_house_guide(source):
+    house = parse_house_source(source)
 
     def check_object(obj, path, strings, other=(), optional=()):
         if not isinstance(obj, dict):
@@ -465,11 +469,17 @@ def create_app(config=None):
             return jsonify(error=str(error)), 400
 
     def house_today():
+        zone = utc_timezone.utc
         try:
-            house = load_house_guide(app.config["HOUSE_CONFIG"])
-        except ValueError:
-            return datetime.now(utc_timezone.utc).date()
-        return datetime.now(ZoneInfo(house["timezone"])).date()
+            with guide_lock:
+                source = read_house_source(app.config["HOUSE_CONFIG"])
+            house = parse_house_source(source)
+            name = house.get("timezone") if isinstance(house, dict) else None
+            if isinstance(name, str):
+                zone = ZoneInfo(name)
+        except (ValueError, ZoneInfoNotFoundError):
+            pass
+        return datetime.now(zone).date()
 
     def task_rows(db):
         db.row_factory = sqlite3.Row
@@ -518,6 +528,7 @@ def create_app(config=None):
     def save_task(body, task_id=None):
         if not valid_task(body, creating=task_id is None):
             return jsonify(error=task_error), 400
+        today = house_today() if body.get("done") is True else None
         with sqlite3.connect(database) as db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN IMMEDIATE")
@@ -544,7 +555,6 @@ def create_app(config=None):
                 task["repeat_anchor"] = None
             if task["repeat_mode"] and (changes.get("done") is True or current["done"]):
                 if changes.get("done") is True:
-                    today = house_today()
                     try:
                         task["due_date"] = roll_due_date(task, today).isoformat()
                     except (OverflowError, ValueError):

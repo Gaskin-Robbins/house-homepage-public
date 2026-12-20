@@ -456,6 +456,48 @@ class HouseTests(unittest.TestCase):
             self.assertEqual(self.mutate(f'/api/maintenance/{task_id}', updates, 'patch').status_code, 400)
         self.assertEqual(self.client.get('/api/maintenance').json['items'], before)
 
+    def test_recurring_tasks_use_house_timezone_even_if_guide_is_invalid(self):
+        house = json.loads((SAMPLES / 'house.example.json').read_text(encoding='utf-8'))
+        house['pickup']['weekday'] = 7
+        path = Path(self.directory.name) / 'house.json'
+        path.write_text(json.dumps(house), encoding='utf-8')
+        self.app.config['HOUSE_CONFIG'] = path
+        self.login()
+        self.assertEqual(self.client.get('/api/guide').status_code, 503)
+        task_id = self.mutate('/api/maintenance', dict(title='Check a window', due_date='2024-02-02',
+                                                      repeat_mode='fixed', repeat_interval=1, repeat_unit='days')).json['id']
+        instant = datetime(2024, 2, 3, 2, tzinfo=timezone.utc)
+        with mock.patch('app.datetime', wraps=datetime) as clock:
+            clock.now.side_effect = lambda tz: instant.astimezone(tz)
+            self.assertEqual(self.mutate(f'/api/maintenance/{task_id}', {'done': True}, 'patch').status_code, 200)
+            checklist = self.client.get('/api/maintenance').json
+        self.assertEqual(checklist['today'], '2024-02-02')
+        item = next(item for item in checklist['items'] if item['id'] == task_id)
+        self.assertEqual((item['due_date'], item['last_completed']), ('2024-02-03', '2024-02-02'))
+
+    def test_recurring_tasks_use_timezone_from_newly_published_guide(self):
+        with mock.patch.dict('os.environ', CONFIG_DIR=self.directory.name):
+            self.app = create_app(self.config)
+        self.client = self.app.test_client()
+        self.csrf = self.client.get('/api/session').json['csrf']
+        self.login()
+        initial = self.client.get('/api/owner/guide').json
+        draft = json.loads(initial['source'])
+        draft['timezone'] = 'UTC'
+        task_id = self.mutate('/api/maintenance', dict(title='Check a window', repeat_mode='after_completion',
+                                                      repeat_interval=1, repeat_unit='days')).json['id']
+        instant = datetime(2024, 2, 3, 2, tzinfo=timezone.utc)
+        with mock.patch('app.datetime', wraps=datetime) as clock:
+            clock.now.side_effect = lambda tz: instant.astimezone(tz)
+            self.assertEqual(self.client.get('/api/maintenance').json['today'], '2024-02-02')
+            result = self.mutate('/api/owner/guide/publish', {'source': json.dumps(draft), 'base': initial['base']})
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(self.mutate(f'/api/maintenance/{task_id}', {'done': True}, 'patch').status_code, 200)
+            checklist = self.client.get('/api/maintenance').json
+        self.assertEqual(checklist['today'], '2024-02-03')
+        item = next(item for item in checklist['items'] if item['id'] == task_id)
+        self.assertEqual((item['due_date'], item['last_completed']), ('2024-02-04', '2024-02-03'))
+
     def test_calendar_is_owner_only_and_exports_incomplete_dated_tasks(self):
         path = '/api/maintenance.ics'
         self.assertEqual(self.client.get(path).status_code, 401)
