@@ -325,9 +325,11 @@ const systemDetails = [
   ['service_provider','Service provider',160], ['service_contact','Service contact',160], ['notes','Notes',1000],
 ];
 function systemContact(value) {
-  const digits = value.replace(/\D/g, '');
+  const international = value.startsWith('+');
+  const number = international ? value.replace('(0)', '') : value;
+  const digits = number.replace(/\D/g, '');
   const phone = /^\+?[\d(). -]+$/.test(value) && digits.length >= 7 && digits.length <= 15;
-  return phone ? `<a href="tel:${value.startsWith('+') ? '+' : ''}${digits}">${escape(value)}</a>` : escape(value);
+  return phone ? `<a href="tel:${international ? '+' : ''}${digits}">${escape(value)}</a>` : escape(value);
 }
 function systemCard(system) {
   const id = escape(system.id);
