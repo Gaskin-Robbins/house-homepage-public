@@ -316,6 +316,30 @@ The optional **Plant care** card on the owner dashboard shows up to 10 open Hort
 
 Flask reads `GET /api/tasks/fetch` and caches the result for 30 seconds. HortusFox requires the key in the server-to-server query string; avoid logging those query strings on the HortusFox server or proxy. The homepage never sends the key to browsers or offers controls to change or complete tasks. Review task titles and descriptions before enabling guest sharing; they are visible as care notes. The guest section uses the existing `/api/guide` response, so the guest proxy allowlist needs no changes. Do not expose the owner-only `/api/hortusfox/status` through the guest proxy. Restart the app or recreate the Compose container after changing settings.
 
+## Add owner service links
+
+The owner dashboard's **Homelab → Services** section links to apps the owner's browser can reach. Configure any of these optional variables:
+
+| Environment variable | Example |
+| --- | --- |
+| `NUTRITRACE_PUBLIC_URL` | `https://nutrition.example.com` |
+| `WGER_PUBLIC_URL` | `https://fitness.example.com` |
+| `CRONICLE_PUBLIC_URL` | `https://jobs.example.com` |
+
+To add other links, put an optional `owner_services` list alongside the existing fields in your private `house.json`:
+
+```json
+{
+  "owner_services": [
+    {"name": "Example service", "url": "https://service.example.com", "description": "An optional note."}
+  ]
+}
+```
+
+Custom links appear after the configured environment links, in list order. Each entry requires a non-empty name and an absolute HTTP(S) URL without credentials; invalid entries and URLs are skipped. With no valid links, the entire section is hidden. Links are never sent to the guest guide or `/api/guide`, even when an owner previews the guest view. The homepage does not contact these services; each service still needs its own access controls.
+
+Keep real URLs in your ignored local `.env` or private configuration directory, not in Git. Re-create the Compose container after changing environment variables; on a native install, export the variables before restarting. Refresh Homelab after editing an existing private `house.json`.
+
 ### Development and checks
 
 After the first startup installs dependencies:

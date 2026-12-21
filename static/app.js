@@ -47,6 +47,7 @@ function clearOwnerData() {
   state.vantage = null;
   state.monitoring = null;
   state.hortusfox = null;
+  state.ownerServices = null;
   resetTaskForm(); resetSystemForm();
 }
 async function loadTasks() {
@@ -571,6 +572,40 @@ async function loadVantage(root, result = null) {
     if (state.vantage === current) renderVantage(document.querySelector('#vantage-root'), current);
   }
 }
+function mountOwnerServices(vantageRoot) {
+  if (!vantageRoot || state.role !== 'owner' || state.view !== 'owner' || state.tab !== 'homelab') {
+    state.ownerServices = null;
+    return;
+  }
+  const root = document.createElement('div');
+  root.id = 'owner-services-root';
+  vantageRoot.before(root);
+  function renderServices(services) {
+    const currentRoot = document.querySelector('#owner-services-root');
+    if (!currentRoot || !services?.length) return;
+    currentRoot.innerHTML = `<section class="owner-services" aria-labelledby="owner-services-title">
+      <h2 id="owner-services-title">Services</h2>
+      <div class="owner-services-grid">${services.map(({name, url, description}) => `
+        <article class="card owner-service-card">
+          <h3>${escape(name)}</h3>
+          ${description ? `<p class="muted">${escape(description)}</p>` : ''}
+          <a class="text-button" href="${escape(url)}" target="_blank" rel="noopener noreferrer">
+            Open ${escape(name)}<span class="sr-only"> (opens in a new tab)</span>${icon('arrow')}
+          </a>
+        </article>`).join('')}</div>
+    </section>`;
+  }
+  if (state.ownerServices) {
+    renderServices(state.ownerServices.services);
+    return;
+  }
+  const current = {};
+  state.ownerServices = current;
+  api('/owner/services').then(({services}) => {
+    current.services = services;
+    if (state.ownerServices === current) renderServices(services);
+  }).catch(() => {});
+}
 function render(focusTarget) {
   // Full renders replace controls. Match stable data attributes so a keyboard
   // user can continue operating the same control after a save (or an error).
@@ -600,6 +635,7 @@ function render(focusTarget) {
     state.vantage = null;
     state.monitoring = null;
   }
+  mountOwnerServices(vantageRoot);
   const heading = document.querySelector('main h1');
   heading.id = 'main-heading';
   heading.tabIndex = -1;
