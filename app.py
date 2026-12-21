@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import segno
 from flask import Flask, Response, jsonify, render_template, request, send_from_directory, session
+from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.urls import iri_to_uri
@@ -40,6 +41,7 @@ GUIDE_SOURCE_LIMIT = 256 * 1024
 # Each source byte may take up to six bytes when JSON-escaped, plus the wrapper and base token.
 GUIDE_REQUEST_LIMIT = GUIDE_SOURCE_LIMIT * 6 + 256
 GUIDE_READ_ONLY = "The house configuration is read-only. Export the guide to edit it on the host."
+GUEST_COOKIE = "house_guest"
 
 
 def config_path(filename):
@@ -262,6 +264,7 @@ def create_app(config=None):
         VANTAGE_PUBLIC_URL=os.environ.get("VANTAGE_PUBLIC_URL", ""),
         DEMO_MODE=os.environ.get("DEMO_MODE", "true").lower() == "true",
         OWNER_PASSWORD=os.environ.get("OWNER_PASSWORD", ""),
+        GUEST_PASSCODE=os.environ.get("GUEST_PASSCODE", ""),
         SECRET_KEY=os.environ.get("SESSION_SECRET", ""),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Strict",
@@ -295,6 +298,14 @@ def create_app(config=None):
         app.config["SECRET_KEY"] = keyfile.read_text().strip()
     uses_demo_password = not app.config["OWNER_PASSWORD"]
     password_hash = generate_password_hash(app.config["OWNER_PASSWORD"] or "welcome-home")
+    guest_passcode = app.config["GUEST_PASSCODE"].encode("utf-8")
+    guest_signer = None
+    if guest_passcode:
+        key = app.config["SECRET_KEY"]
+        guest_salt = hmac.digest(key.encode("utf-8") if isinstance(key, str) else key,
+                                 b"house-guest:" + guest_passcode, "sha256")
+        guest_signer = URLSafeTimedSerializer(key, salt=guest_salt)
+    guest_lifetime = int(app.permanent_session_lifetime.total_seconds())
     database = data_dir / "house.sqlite3"
     try:
         device_path = Path(app.config["DEVICE_CONFIG"])
@@ -353,13 +364,35 @@ def create_app(config=None):
             db.execute("ALTER TABLE tasks ADD COLUMN system_id TEXT NOT NULL DEFAULT ''")
         init_systems_db(db)
         init_inventory_db(db, house_today)
-    attempts = []
+    owner_attempts = []
+    guest_attempts = []
     attempts_lock = threading.Lock()
+    owner_endpoints = set()
+
+    def allow_attempt(attempts):
+        # Global bounded limiter; no trusted proxy/IP assumptions on a homelab.
+        with attempts_lock:
+            now = time.monotonic()
+            attempts[:] = [stamp for stamp in attempts if now - stamp < 60]
+            if len(attempts) >= 10:
+                return False
+            attempts.append(now)
+            return True
+
+    def guest_access():
+        if guest_signer is None or session.get("role") == "owner":
+            return True
+        try:
+            return guest_signer.loads(request.cookies.get(GUEST_COOKIE, ""), max_age=guest_lifetime) == "guest"
+        except BadData:
+            return False
 
     def owner_required():
         return jsonify(error="Owner sign-in required."), 401
 
     def owner_only(func):
+        owner_endpoints.add(func.__name__)
+
         @wraps(func)
         def wrapped(*args, **kwargs):
             if session.get("role") != "owner":
@@ -376,7 +409,15 @@ def create_app(config=None):
     def protect_changes():
         if request.blueprint == "shortcuts":
             return authorize_shortcuts(app.config["API_TOKEN"])
-        if request.blueprint == "inventory" and session.get("role") != "owner":
+        if request.endpoint in {"unlock_guest", "lock_guest"}:
+            # Only non-simple JSON requests are accepted; cross-origin preflights aren't authorized.
+            if not request.is_json:
+                return jsonify(error="Expected a JSON request."), 415
+            return
+        requires_owner = request.blueprint == "inventory" or (
+            guest_signer is not None and request.endpoint in owner_endpoints | {"logout"}
+        )
+        if requires_owner and session.get("role") != "owner":
             return owner_required()
         if request.method in {"POST", "PATCH", "DELETE", "PUT"}:
             token = request.headers.get("X-CSRF-Token", "")
@@ -406,21 +447,17 @@ def create_app(config=None):
     def current_session():
         if "csrf" not in session:
             session["csrf"] = secrets.token_urlsafe(32)
+        guest_status = {"guest_gate": True} if guest_signer is not None else {}
         return jsonify(role=session.get("role", "guest"), csrf=session["csrf"], demo=app.config["DEMO_MODE"],
-                       demo_password=uses_demo_password)
+                       demo_password=uses_demo_password, **guest_status)
 
     @app.post("/api/login")
     def login():
         body = request.get_json()
         if not isinstance(body, dict) or not isinstance(body.get("password"), str):
             return jsonify(error="Enter your owner password."), 400
-        # Global bounded limiter; no trusted proxy/IP assumptions on a homelab.
-        with attempts_lock:
-            now = time.monotonic()
-            attempts[:] = [stamp for stamp in attempts if now - stamp < 60]
-            if len(attempts) >= 10:
-                return jsonify(error="Too many sign-in attempts. Try again in a minute."), 429
-            attempts.append(now)
+        if not allow_attempt(owner_attempts):
+            return jsonify(error="Too many sign-in attempts. Try again in a minute."), 429
         if not check_password_hash(password_hash, body["password"]):
             return jsonify(error="That password isn't right. Please try again."), 401
         session.clear()
@@ -433,6 +470,33 @@ def create_app(config=None):
         session.clear()
         return jsonify(ok=True)
 
+    @app.post("/api/guest/unlock")
+    def unlock_guest():
+        if guest_signer is None:
+            return jsonify(ok=True)
+        body = request.get_json()
+        if not isinstance(body, dict) or not isinstance(body.get("passcode"), str):
+            return jsonify(error="Enter your guest passcode."), 400
+        if not allow_attempt(guest_attempts):
+            return jsonify(error="Too many attempts. Try again in a minute."), 429
+        try:
+            valid_passcode = hmac.compare_digest(body["passcode"].encode("utf-8"), guest_passcode)
+        except UnicodeEncodeError:
+            valid_passcode = False
+        if not valid_passcode:
+            return jsonify(error="That passcode isn't right. Please try again."), 401
+        response = jsonify(ok=True)
+        response.set_cookie(GUEST_COOKIE, guest_signer.dumps("guest"), max_age=guest_lifetime,
+                            httponly=True, samesite="Strict", secure=app.config["SESSION_COOKIE_SECURE"])
+        return response
+
+    @app.post("/api/guest/lock")
+    def lock_guest():
+        response = jsonify(ok=True)
+        response.delete_cookie(GUEST_COOKIE, httponly=True, samesite="Strict",
+                               secure=app.config["SESSION_COOKIE_SECURE"])
+        return response
+
     def read_guide():
         try:
             with guide_lock:
@@ -444,6 +508,8 @@ def create_app(config=None):
 
     @app.get("/api/guide")
     def guide():
+        if not guest_access():
+            return jsonify(error="Guest passcode required.", code="guest_passcode_required"), 401
         try:
             return jsonify(read_guide())
         except ValueError as error:
@@ -451,6 +517,8 @@ def create_app(config=None):
 
     @app.get("/guest/card")
     def arrival_card():
+        if not guest_access():
+            return render_template("guest-unlock.html")
         try:
             house = read_guide()
         except ValueError as error:
@@ -731,6 +799,8 @@ def create_app(config=None):
     @app.get("/owner")
     @app.get("/guest")
     def index():
+        if request.path != "/owner" and not guest_access():
+            return render_template("guest-unlock.html")
         return send_from_directory(app.static_folder, "index.html")
 
     @app.get("/healthz")

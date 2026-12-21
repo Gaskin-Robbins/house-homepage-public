@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f5ef">
+    <title>Unlock the guest guide · Our house</title>
+    <link rel="icon" type="image/svg+xml" href="/static/house-icon.svg">
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/guest.css">
+    <script src="/static/guest-unlock.js" defer></script>
+  </head>
+  <body>
+    <main class="guest-unlock">
+      <div class="card guest-unlock-card">
+        <img src="/static/house-icon.svg" alt="" width="52" height="52">
+        <p class="eyebrow">OUR HOUSE · GUEST GUIDE</p>
+        <h1>Make yourself at home.</h1>
+        <p class="muted">Enter the guest passcode from your host for arrival details and tips for your stay.</p>
+        <form id="guest-unlock-form" method="post" action="/api/guest/unlock">
+          <label for="passcode">Guest passcode</label>
+          <input id="passcode" name="passcode" type="password" autocomplete="off" required aria-describedby="guest-unlock-error">
+          <p id="guest-unlock-error" role="alert"></p>
+          <button class="primary" type="submit">Unlock guest guide <span aria-hidden="true">↗</span></button>
+        </form>
+        <a class="guest-owner-link" href="/owner">Owner sign-in</a>
+      </div>
+    </main>
+  </body>
+</html>

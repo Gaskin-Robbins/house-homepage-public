@@ -59,7 +59,7 @@ async function api(path, method = 'GET', body) {
   const response = await fetch(`/api${path}`, {method, headers, body: multipart ? body : JSON.stringify(body)});
   const result = await response.json();
   if (!response.ok) {
-    if (response.status === 401 && path !== '/login') {
+    if (response.status === 401 && !['/login', '/guide'].includes(path)) {
       state.role = 'guest'; state.view = 'guest'; state.tab = 'overview'; clearOwnerData(); render();
     }
     throw new Error(result.error || 'Something went wrong. Please try again.', {cause: result.code});
@@ -167,6 +167,7 @@ function guidePage(guest, guide = state.guide, preview = false) {
     </nav>`}
     ${hero(true, guide)}
     ${preview ? '' : `<a class="arrival-card-link" href="/guest/card">${icon('book')} Printable arrival card ${icon('arrow')}</a>`}
+    ${!preview && state.guest_gate && state.role !== 'owner' ? '<button class="text-button" data-action="lock-guide">Lock guest guide</button>' : ''}
     <div class="stay-details">
       ${staySections.map(([id,label]) => `<section class="card guest-essentials" aria-labelledby="guest-${id}">
         <h2 id="guest-${id}" tabindex="-1">${label}</h2>
@@ -654,7 +655,16 @@ document.addEventListener('click', async event => {
     history.replaceState({},'',state.view === 'guest' ? '/guest' : '/owner'); render('#main-heading'); window.scrollTo(0,0);
   }
   if (button.dataset.action === 'logout') await runChange(async () => {
-    await api('/logout','POST',{}); Object.assign(state, await api('/session')); state.view = 'guest'; state.tab = 'overview'; clearOwnerData(); history.replaceState({},'','/guest'); toast('Signed out. You’re in the guest view.');
+    await api('/logout','POST',{});
+    if (state.guest_gate) {
+      state.guide = null; clearOwnerData(); location.replace('/guest');
+      return;
+    }
+    Object.assign(state, await api('/session')); state.view = 'guest'; state.tab = 'overview'; clearOwnerData(); history.replaceState({},'','/guest'); toast('Signed out. You’re in the guest view.');
+  });
+  if (button.dataset.action === 'lock-guide') await runChange(async () => {
+    await api('/guest/lock','POST',{});
+    state.guide = null; location.reload();
   });
   if (button.dataset.action === 'refresh-devices') await runChange(async () => {
     await loadDevices();
@@ -740,6 +750,7 @@ document.querySelector('#login-form').addEventListener('submit', async event => 
   const submit = event.target.querySelector('[type=submit]'); submit.disabled=true;
   try {
     const response = await api('/login','POST',{password:new FormData(event.target).get('password')}); Object.assign(state,response);
+    if (!state.guide) state.guide = await api('/guide');
     await loadOwner(); state.view='owner'; state.tab='overview'; restoreOwnerLocation(); document.querySelector('#login-dialog').close(); event.target.reset(); render('#main-heading'); toast('Welcome home.');
   } catch(error) {
     document.querySelector('#password').setAttribute('aria-invalid','true');
@@ -750,7 +761,8 @@ document.querySelector('#login-form').addEventListener('submit', async event => 
 });
 async function init() {
   try {
-    const [session,guide] = await Promise.all([api('/session'),api('/guide')]); Object.assign(state,session); state.guide=guide;
+    Object.assign(state, await api('/session'));
+    state.guide = await api('/guide');
     if (state.role === 'owner') { await loadOwner(); state.view=location.pathname === '/guest' ? 'guest' : 'owner'; restoreOwnerLocation(); }
     const guideTarget = guideSections.some(([id]) => location.hash === `#guest-${id}`) ? location.hash.slice(1) : '';
     if (guideTarget) state.view = 'guest';
@@ -761,6 +773,15 @@ async function init() {
     }
     if (location.pathname === '/owner' && state.role !== 'owner') showLogin();
   } catch(error) {
+    if (error.cause === 'guest_passcode_required') {
+      if (location.pathname !== '/owner') {
+        location.replace(`/guest${location.hash}`);
+        return;
+      }
+      document.querySelector('#app').innerHTML = '<main class="startup-error"><h1 id="main-heading" tabindex="-1">Owner space</h1><p>Sign in to look after your house, or <a href="/guest">open the guest guide</a>.</p><button class="primary" data-action="login">Owner sign-in</button></main>';
+      showLogin();
+      return;
+    }
     document.querySelector('#app').innerHTML='<main class="startup-error"><h1>The house is taking a moment.</h1><p>We couldn’t reach the server. Check the connection, then refresh to try again.</p><button class="primary">Try again</button></main>';
     if (error.cause === 'invalid_house_guide') {
       document.querySelector('.startup-error p').textContent = error.message;
