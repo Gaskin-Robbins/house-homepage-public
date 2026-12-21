@@ -1,0 +1,16 @@
+#babybuddy-root:not(:empty) { margin:16px 0; }
+.babybuddy-card { padding:20px; }
+.babybuddy-card header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; }
+.babybuddy-card a, .babybuddy-connection a { display:inline-flex; align-items:center; gap:6px; }
+.babybuddy-card a .icon, .babybuddy-connection a .icon { width:15px; height:15px; }
+.babybuddy-card > p { margin:10px 0 0; }
+.babybuddy-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr)); gap:12px; margin-top:16px; }
+.babybuddy-activity { min-width:0; background:var(--bg); border:1px solid var(--border); border-radius:12px; padding:12px; overflow-wrap:anywhere; }
+.babybuddy-activity h3 { margin:0 0 8px; font-size:14px; }
+.babybuddy-activity ul { list-style:none; margin:0; padding:0; }
+.babybuddy-activity li { padding:7px 0; }
+.babybuddy-activity li + li { border-top:1px solid var(--border); }
+.babybuddy-activity li:last-child { padding-bottom:0; }
+.babybuddy-activity small { display:block; color:var(--text-muted); margin-top:3px; }
+.babybuddy-activity p { margin:0; }
+.babybuddy-connection .status-dot { margin:5px 0; color:var(--text); font-size:13px; font-weight:700; }

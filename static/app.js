@@ -46,6 +46,7 @@ function clearOwnerData() {
   state.systemCategory = ''; state.systemSearch = ''; state.guideEditor = null;
   state.vantage = null;
   state.monitoring = null;
+  state.babyBuddy = null;
   resetTaskForm(); resetSystemForm();
 }
 async function loadTasks() {
@@ -596,6 +597,10 @@ function render(focusTarget) {
     state.vantage = null;
     state.monitoring = null;
   }
+  const babyBuddyAnchor = !guest && (state.tab === 'overview' ? document.querySelector('.stats')
+    : state.tab === 'integrations' ? vantageRoot : null);
+  if (babyBuddyAnchor) mountBabyBuddy(babyBuddyAnchor);
+  else state.babyBuddy = null;
   const heading = document.querySelector('main h1');
   heading.id = 'main-heading';
   heading.tabIndex = -1;

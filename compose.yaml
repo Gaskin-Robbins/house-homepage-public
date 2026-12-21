@@ -32,6 +32,9 @@ services:
       NTFY_TOPIC: "${NTFY_TOPIC:-}"
       NTFY_TOKEN: "${NTFY_TOKEN:-}"
       NTFY_PUBLIC_URL: "${NTFY_PUBLIC_URL:-}"
+      BABYBUDDY_URL: "${BABYBUDDY_URL:-}"
+      BABYBUDDY_API_KEY: "${BABYBUDDY_API_KEY:-}"
+      BABYBUDDY_PUBLIC_URL: "${BABYBUDDY_PUBLIC_URL:-}"
       CONFIG_DIR: /house-config
       CHECKOUT_CONFIG_DIR: /checkout-config
     volumes:
