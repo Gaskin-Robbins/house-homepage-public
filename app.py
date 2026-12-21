@@ -30,6 +30,7 @@ from cf_access import CloudflareAccess
 from devices import DeviceAdapter, DeviceBackendError, HomeAssistantAdapter, MockDevices, load_device_inventory
 from guest_invites import active_invite, code_hash, init_guest_invites_db, redeem_invite, register_guest_invites_routes
 from inventory import init_inventory_db, register_inventory_routes
+from monitoring import register_monitoring_routes
 from shortcuts import authorize_shortcuts, create_shortcuts_blueprint, shortcuts_catalog
 from systems import init_systems_db, register_systems_routes
 from todos import calendar_text, parse_due_date, roll_due_date, valid_recurrence
@@ -267,6 +268,13 @@ def create_app(config=None):
         API_TOKEN=os.environ.get("API_TOKEN", ""),
         VANTAGE_URL=os.environ.get("VANTAGE_URL", ""),
         VANTAGE_PUBLIC_URL=os.environ.get("VANTAGE_PUBLIC_URL", ""),
+        HEALTHCHECKS_URL=os.environ.get("HEALTHCHECKS_URL", ""),
+        HEALTHCHECKS_API_KEY=os.environ.get("HEALTHCHECKS_API_KEY", ""),
+        HEALTHCHECKS_PUBLIC_URL=os.environ.get("HEALTHCHECKS_PUBLIC_URL", ""),
+        NTFY_URL=os.environ.get("NTFY_URL", ""),
+        NTFY_TOPIC=os.environ.get("NTFY_TOPIC", ""),
+        NTFY_TOKEN=os.environ.get("NTFY_TOKEN", ""),
+        NTFY_PUBLIC_URL=os.environ.get("NTFY_PUBLIC_URL", ""),
         DEMO_MODE=os.environ.get("DEMO_MODE", "true").lower() == "true",
         OWNER_PASSWORD=os.environ.get("OWNER_PASSWORD", ""),
         CF_ACCESS_TEAM_DOMAIN=os.environ.get("CF_ACCESS_TEAM_DOMAIN", ""),
@@ -455,6 +463,7 @@ def create_app(config=None):
     register_systems_routes(app, database, owner_only)
     register_inventory_routes(app, database, owner_only, house_today)
     register_vantage_routes(app, owner_only)
+    register_monitoring_routes(app, owner_only)
     app.register_blueprint(create_shortcuts_blueprint(adapter))
 
     @app.before_request

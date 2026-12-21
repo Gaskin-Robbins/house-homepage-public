@@ -25,6 +25,13 @@ services:
       API_TOKEN: "${API_TOKEN:-}"
       VANTAGE_URL: "${VANTAGE_URL:-}"
       VANTAGE_PUBLIC_URL: "${VANTAGE_PUBLIC_URL:-}"
+      HEALTHCHECKS_URL: "${HEALTHCHECKS_URL:-}"
+      HEALTHCHECKS_API_KEY: "${HEALTHCHECKS_API_KEY:-}"
+      HEALTHCHECKS_PUBLIC_URL: "${HEALTHCHECKS_PUBLIC_URL:-}"
+      NTFY_URL: "${NTFY_URL:-}"
+      NTFY_TOPIC: "${NTFY_TOPIC:-}"
+      NTFY_TOKEN: "${NTFY_TOKEN:-}"
+      NTFY_PUBLIC_URL: "${NTFY_PUBLIC_URL:-}"
       CONFIG_DIR: /house-config
       CHECKOUT_CONFIG_DIR: /checkout-config
     volumes:
