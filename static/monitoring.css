@@ -1,0 +1,30 @@
+#monitoring-root:not(:empty) { display:grid; gap:16px; margin-bottom:16px; }
+.monitoring-section > h2 { margin-bottom:12px; }
+.monitoring-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); gap:16px; align-items:start; }
+.monitoring-card { min-width:0; padding:20px; overflow-wrap:anywhere; }
+.monitoring-card header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; }
+.monitoring-card header a, .monitoring-connection a { display:inline-flex; align-items:center; gap:6px; }
+.monitoring-card header .icon, .monitoring-connection a .icon { width:15px; height:15px; }
+.monitoring-pills { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+.monitoring-pill { max-width:100%; display:inline-block; border:1px solid var(--border); border-radius:999px; padding:3px 9px; background:var(--bg); color:var(--text); font-size:12px; font-weight:600; line-height:1.4; }
+.monitoring-up { background:#e5eedb; color:#375033; }
+.monitoring-down { background:#f9e7e4; color:#8a2d20; }
+.monitoring-grace { background:#f9efd3; color:#664b13; }
+.monitoring-list { list-style:none; padding:0; margin:0; }
+.monitoring-list li { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; padding:10px 0; }
+.monitoring-list li + li { border-top:1px solid var(--border); }
+.monitoring-list li:last-child { padding-bottom:0; }
+.monitoring-list .monitoring-pill { flex-shrink:0; }
+.monitoring-list small { margin-top:4px; color:var(--text-muted); }
+.monitoring-list p { white-space:pre-wrap; }
+.monitoring-connection .status-dot { margin:5px 0; color:var(--text); font-size:13px; font-weight:700; }
+.monitoring-connection .status-dot::before { background:currentColor; }
+.monitoring-connection .monitoring-connected { color:var(--accent); }
+.monitoring-connection .monitoring-unreachable { color:#8a2d20; }
+.monitoring-connection p { margin-bottom:4px; }
+@media (prefers-color-scheme: dark) {
+  .monitoring-up { background:#31472e; color:#d2ebc5; }
+  .monitoring-down { background:#4a2d28; color:#ffcec6; }
+  .monitoring-grace { background:#453a24; color:#f9e0a1; }
+  .monitoring-connection .monitoring-unreachable { color:#ffcec6; }
+}

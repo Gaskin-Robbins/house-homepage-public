@@ -45,6 +45,7 @@ function clearOwnerData() {
   state.devices = []; state.deviceBackend = null; state.taskItems = []; state.taskToday = null; state.systems = [];
   state.systemCategory = ''; state.systemSearch = ''; state.guideEditor = null;
   state.vantage = null;
+  state.monitoring = null;
   resetTaskForm(); resetSystemForm();
 }
 async function loadTasks() {
@@ -590,7 +591,11 @@ function render(focusTarget) {
   if (!guest && vantageRoot) {
     if (state.vantage?.tab === state.tab) renderVantage(vantageRoot, state.vantage);
     else loadVantage(vantageRoot);
-  } else state.vantage = null;
+    mountMonitoring(vantageRoot);
+  } else {
+    state.vantage = null;
+    state.monitoring = null;
+  }
   const heading = document.querySelector('main h1');
   heading.id = 'main-heading';
   heading.tabIndex = -1;

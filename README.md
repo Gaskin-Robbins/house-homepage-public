@@ -287,6 +287,22 @@ The owner-only **Homelab** tab shows Raspberry Pi system stats, hosted services,
 
 Leave `VANTAGE_URL` unset to keep the integration disconnected. Flask makes read-only requests to `GET /api/summary` and, if needed, `GET /api/alerts`; it does not need or send a Vantage token. A slow or unavailable endpoint does not block the rest of the owner workspace. Guests cannot see the tab or access its data.
 
+## Connect Healthchecks and ntfy
+
+The optional **Healthchecks & Alerts** section in **Homelab** shows check states and up to 10 recent ntfy messages from the past 72 hours. **Connections** shows each integration’s status. Both tabs and `GET /api/monitoring/status` are owner-only, whether the owner signs in locally or through Cloudflare Access; no monitoring data is included in the guest guide.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `HEALTHCHECKS_URL` | Server-reachable base URL, e.g. `https://checks-backend.example.com`. |
+| `HEALTHCHECKS_API_KEY` | Optional read-only Healthchecks API key. With a base URL and key, the server reads `/api/v3/checks/`. |
+| `HEALTHCHECKS_PUBLIC_URL` | Browser-reachable link override, e.g. `https://checks.example.com`. A public URL alone, or a base URL without a key, shows a link without check data. |
+| `NTFY_URL` | Server-reachable base URL, e.g. `https://notify-backend.example.com`. |
+| `NTFY_TOPIC` | Topic to poll, e.g. `example-alerts`. Set both the URL and topic to show messages. |
+| `NTFY_TOKEN` | Optional bearer token with permission to read the topic. |
+| `NTFY_PUBLIC_URL` | Browser-reachable link override, e.g. `https://notify.example.com`. If omitted, the link uses `NTFY_URL`. |
+
+Put actual settings in your ignored local `.env` and re-create the Compose container, or export them before restarting a native install. Keep private URLs, topics, and credentials out of Git. The server sends credentials only to the configured upstream, uses short timeouts, and caches each result in memory for 30 seconds. Unavailable services are reported separately. Leave the URLs unset to keep the section hidden in Homelab.
+
 ### Development and checks
 
 After the first startup installs dependencies:
