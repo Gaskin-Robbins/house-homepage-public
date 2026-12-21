@@ -29,6 +29,7 @@ from werkzeug.urls import iri_to_uri
 from cf_access import CloudflareAccess
 from devices import DeviceAdapter, DeviceBackendError, HomeAssistantAdapter, MockDevices, load_device_inventory
 from guest_invites import active_invite, code_hash, init_guest_invites_db, redeem_invite, register_guest_invites_routes
+from hortusfox import register_hortusfox_routes
 from inventory import init_inventory_db, register_inventory_routes
 from monitoring import register_monitoring_routes
 from shortcuts import authorize_shortcuts, create_shortcuts_blueprint, shortcuts_catalog
@@ -271,6 +272,10 @@ def create_app(config=None):
         HEALTHCHECKS_URL=os.environ.get("HEALTHCHECKS_URL", ""),
         HEALTHCHECKS_API_KEY=os.environ.get("HEALTHCHECKS_API_KEY", ""),
         HEALTHCHECKS_PUBLIC_URL=os.environ.get("HEALTHCHECKS_PUBLIC_URL", ""),
+        HORTUSFOX_URL=os.environ.get("HORTUSFOX_URL", ""),
+        HORTUSFOX_API_KEY=os.environ.get("HORTUSFOX_API_KEY", ""),
+        HORTUSFOX_PUBLIC_URL=os.environ.get("HORTUSFOX_PUBLIC_URL", ""),
+        HORTUSFOX_GUEST_ENABLED=os.environ.get("HORTUSFOX_GUEST_ENABLED", "false").strip().lower() == "true",
         NTFY_URL=os.environ.get("NTFY_URL", ""),
         NTFY_TOPIC=os.environ.get("NTFY_TOPIC", ""),
         NTFY_TOKEN=os.environ.get("NTFY_TOKEN", ""),
@@ -464,6 +469,7 @@ def create_app(config=None):
     register_inventory_routes(app, database, owner_only, house_today)
     register_vantage_routes(app, owner_only)
     register_monitoring_routes(app, owner_only)
+    guest_plant_care = register_hortusfox_routes(app, owner_only)
     app.register_blueprint(create_shortcuts_blueprint(adapter))
 
     @app.before_request
@@ -594,11 +600,14 @@ def create_app(config=None):
     def weather_payload(house, *, wait=False):
         return weather_cache.get(house.get("weather", {}), house["timezone"], wait=wait)
 
-    def guide_with_weather(house, timezone):
+    def guide_with_integrations(house, timezone):
         guide = present_house_guide(house, timezone)
         weather = weather_payload(house)
         if weather["status"] != "unconfigured":
             guide["weather"] = weather
+        plants = guest_plant_care()
+        if plants is not None:
+            guide["plants"] = plants
         return guide
 
     def invite_guest_url():
@@ -621,7 +630,7 @@ def create_app(config=None):
         if not guest_access():
             return guest_unlock_required()
         try:
-            return jsonify(guide_with_weather(*read_guide_config()))
+            return jsonify(guide_with_integrations(*read_guide_config()))
         except ValueError as error:
             return jsonify(error=str(error), code="invalid_house_guide"), 503
 
@@ -747,7 +756,7 @@ def create_app(config=None):
                     return jsonify(error="Could not save the guide revision. The published guide was not changed; try again."), 503
                 app.config["HOUSE_CONFIG"] = guide_target
             revisions = guide_revisions()
-        return jsonify(source=source, base=guide_version(source), guide=guide_with_weather(*parsed), revisions=revisions)
+        return jsonify(source=source, base=guide_version(source), guide=guide_with_integrations(*parsed), revisions=revisions)
 
     @app.get("/api/owner/guide/revisions/<int:revision_id>")
     @owner_only

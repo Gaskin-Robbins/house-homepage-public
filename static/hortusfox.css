@@ -1,0 +1,11 @@
+.plant-care { padding:20px; overflow-wrap:anywhere; }
+.guest-guide .plant-care { margin-top:16px; }
+#plant-care-root:not(:empty) { margin-bottom:22px; }
+.plant-care header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:12px; }
+.plant-care header > a { margin-left:auto; }
+.plant-care .text-button, .plant-care-connection .text-button { display:inline-flex; align-items:center; gap:6px; }
+.plant-care-tasks { list-style:none; padding:0; margin:8px 0 0; }
+.plant-care-tasks li { display:flex; justify-content:space-between; flex-wrap:wrap; align-items:flex-start; gap:6px 16px; border-top:1px solid var(--border); padding:10px 0; }
+.plant-care-tasks li:last-child { padding-bottom:0; }
+.plant-care-tasks li > div { flex:1 1 220px; min-width:0; }
+.plant-care-tasks p { white-space:pre-wrap; }

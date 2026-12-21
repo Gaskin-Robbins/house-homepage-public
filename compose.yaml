@@ -32,6 +32,10 @@ services:
       NTFY_TOPIC: "${NTFY_TOPIC:-}"
       NTFY_TOKEN: "${NTFY_TOKEN:-}"
       NTFY_PUBLIC_URL: "${NTFY_PUBLIC_URL:-}"
+      HORTUSFOX_URL: "${HORTUSFOX_URL:-}"
+      HORTUSFOX_API_KEY: "${HORTUSFOX_API_KEY:-}"
+      HORTUSFOX_PUBLIC_URL: "${HORTUSFOX_PUBLIC_URL:-}"
+      HORTUSFOX_GUEST_ENABLED: "${HORTUSFOX_GUEST_ENABLED:-false}"
       CONFIG_DIR: /house-config
       CHECKOUT_CONFIG_DIR: /checkout-config
     volumes:
