@@ -206,6 +206,34 @@ Unlike the guest guide, the device list is read at startup. Save the file, stop 
 
 In **Owner space → Connections**, check the active backend, recheck its connection, or open Home Assistant. An unavailable Home Assistant pauses live controls without falling back to mock data. If only a mapped device is missing or unavailable, its card has no controls. Guest sessions cannot read backend details or control devices. To go back to independent mock devices, remove either HA environment variable and restart.
 
+## Run automations from iOS Shortcuts
+
+The Shortcuts API is off by default. To enable it, generate a unique token with `openssl rand -hex 32`. Set `API_TOKEN` in your private Compose `.env` and re-create the container (`docker compose up --build -d`), or export it in the native service environment and restart. Do not reuse your owner password or Home Assistant token. Keep the token out of Git, URLs, screenshots, and shared Shortcuts. To revoke access, remove or replace the token and restart.
+
+Use the private Tailscale HTTPS URL on your iPhone, with Tailscale connected. Keep the guest-facing LAN listener configured to block `/api/*` owner and Shortcuts routes, and do not publish these routes to the Internet. Open **Owner space → Connections → iOS Shortcuts** through that same HTTPS URL. The setup card shows whether the token is configured and lets you copy URLs and example bodies based on the current origin; it never displays the token.
+
+1. Create a shortcut in Apple Shortcuts and add **Get Contents of URL**. Paste a URL from the card.
+2. Set the method to **POST** and add an **Authorization** header with `Bearer YOUR_API_TOKEN`, replacing the fictional placeholder with your own token. Select **JSON** for the request body and add the fields shown in the example. A scene needs no body. To get a notification, extract the response’s `message` and pass it to **Show Notification**.
+3. Add a **Shortcuts** widget on the Home Screen, or add a Shortcuts control to the Lock Screen where supported, and select the shortcut you created.
+
+| Method and path | Request body |
+| --- | --- |
+| `GET /api/shortcuts/status` | None; lists room names, their light IDs, device IDs, and scene IDs |
+| `POST /api/shortcuts/rooms/Living%20room/lights` | `{"action":"toggle"}`; use the URL-encoded room name or copy the room URL from the card |
+| `POST /api/shortcuts/devices/living-lamp` | `{"action":"on","brightness":50}` |
+| `POST /api/shortcuts/scenes/evening` | None (or `{}`) |
+
+For example, using a fictional host and a token already set in your shell:
+
+```sh
+curl 'https://house.example.org/api/shortcuts/rooms/Living%20room/lights' \
+  -H "Authorization: Bearer $API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"action":"off"}'
+```
+
+Device and room actions accept `on`, `off`, and `toggle`. Room toggle switches all the room’s lights off if any are on, or turns them all on otherwise. Optional brightness is a whole number from 0 to 100 (0 turns off; positive values apply to dimmable lights when turning on). For a thermostat, optional `target` uses the backend’s temperature unit and supported range. Commands use the same mock or mapped Home Assistant devices as the owner workspace. Every Shortcuts route requires the bearer token even when an owner is signed in; missing, invalid, or disabled credentials return HTTP 401. Browser writes still require the session’s CSRF token.
+
 ## Connect Homelab Vantage
 
 The owner-only **Homelab** tab shows Raspberry Pi system stats, hosted services, Docker containers, Tailscale peers and Serve routes, backups, and alerts from [Homelab Vantage](https://github.com/Gaskin-Robbins/homelab-vantage). **Connections** shows its availability. Open either tab to read the latest snapshot and use **Refresh** on the Homelab tab to check again.

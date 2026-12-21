@@ -437,8 +437,43 @@ function systemsPage() {
       </div><div class="system-actions"><button type="submit" class="primary">${state.editingSystem ? 'Save changes' : 'Add system'}</button>${state.editingSystem ? '<button type="button" class="text-button" data-action="cancel-system">Cancel</button>' : ''}</div>
     </form></div>`;
 }
+function shortcutField(label, value, name, id) {
+  return `<div class="shortcut-field"><div><small>${label}</small><code id="${id}">${escape(value)}</code></div><button class="text-button" data-copy-shortcut="${id}" aria-label="Copy ${label} for ${escape(name)}">Copy</button></div>`;
+}
+function shortcutGroup(label, entries, id) {
+  return `<details class="shortcut-group"><summary>${label} <span class="tiny-badge">${entries.length}</span></summary>${entries.map(([name, path, body], index) => `
+    <div class="shortcut-example"><h4>${escape(name)}</h4>
+      ${shortcutField('URL', `${location.origin}/api/shortcuts/${path}`, name, `shortcut-${id}-${index}-url`)}
+      ${shortcutField('JSON body', JSON.stringify(body), name, `shortcut-${id}-${index}-body`)}
+    </div>`).join('') || '<p class="muted small">None configured.</p>'}</details>`;
+}
+function shortcutsCard({configured, rooms, devices, scenes}) {
+  const roomExamples = rooms.filter(room => room.lights.length).map(({name}) => {
+    const encoded = encodeURIComponent(name);
+    const path = name.includes('/') || name === '.' || name === '..' ? `rooms/lights?room=${encoded}` : `rooms/${encoded}/lights`;
+    return [name, path, {action:'toggle'}];
+  });
+  return `<section class="card shortcuts-card" aria-labelledby="shortcuts-heading">
+    <header><div><span class="eyebrow">HOME AUTOMATION</span><h2 id="shortcuts-heading">iOS Shortcuts</h2></div>
+      <span class="tiny-badge">API token ${configured ? 'configured' : 'not configured'}</span>
+    </header>
+    <p class="muted">${configured ? 'Use your private server token to run these actions without signing in on your iPhone.' : 'Shortcuts are disabled. Set API_TOKEN on the server and restart to enable them.'} The token isn’t shown here.</p>
+    <ol>
+      <li>In Apple Shortcuts, create a shortcut and add <strong>Get Contents of URL</strong>. Paste an example URL below from your private Tailscale HTTPS connection.</li>
+      <li>Set the method to <strong>POST</strong>. Add the <strong>Authorization</strong> header with <code>Bearer YOUR_API_TOKEN</code>, replacing the placeholder with your private token. Choose a <strong>JSON</strong> request body and enter the example’s fields (scenes need no body). Optionally show the response’s <code>message</code> in a notification.</li>
+      <li>Add the <strong>Shortcuts</strong> widget to your Home Screen or Lock Screen, then choose your shortcut.</li>
+    </ol>
+    <p class="muted small">Change <code>action</code> to <code>on</code>, <code>off</code>, or <code>toggle</code>. Lights accept an optional <code>brightness</code> (0–100); thermostats accept a numeric <code>target</code> in their configured unit.</p>
+    <div class="shortcut-groups">
+      ${shortcutGroup('Room lights', roomExamples, 'rooms')}
+      ${shortcutGroup('Devices', devices.map(({id, name, room}) => [`${name} · ${room}`, `devices/${encodeURIComponent(id)}`, {action:'toggle'}]), 'devices')}
+      ${shortcutGroup('Scenes', scenes.map(id => [id, `scenes/${encodeURIComponent(id)}`, {}]), 'scenes')}
+    </div>
+    ${shortcutField('Status URL (GET)', `${location.origin}/api/shortcuts/status`, 'Shortcuts discovery', 'shortcut-status-url')}
+  </section>`;
+}
 function integrationsPage() {
-  const {provider, health, url, detail} = state.deviceBackend;
+  const {provider, health, url, detail, shortcuts} = state.deviceBackend;
   const mock = provider === 'mock';
   const status = mock ? 'Simulated' : health === 'connected' ? 'Connected' : 'Unavailable';
   const description = mock ? 'Simulated devices are saved locally. These controls don’t operate real equipment.'
@@ -446,7 +481,7 @@ function integrationsPage() {
       : `${escape(detail)} Device controls are paused; nothing switches back to simulation.`;
   const actions = mock ? '<span class="tiny-badge">Local SQLite storage</span>'
     : `<div class="connection-actions"><a class="text-button" href="${escape(url)}" target="_blank" rel="noopener noreferrer">Open Home Assistant <span class="sr-only">(opens in a new tab)</span>${icon('arrow')}</a><button class="text-button" data-action="refresh-devices">Check connection</button></div>`;
-  return `<div class="page-intro"><span class="eyebrow">ROOM TO GROW</span><h2>A home that grows with you.</h2><p>See which backend powers your devices and whether it’s ready.</p></div><section class="card integration-card"><div class="integration-symbol">${icon('plug')}</div><div><span class="status-dot">Active provider · ${status}</span><h2>${mock ? 'Mock devices' : 'Home Assistant'}</h2><p>${description}</p>${actions}</div></section><div id="vantage-root"></div><div class="integration-grid"><article class="card"><span class="eyebrow">DEVICE SETUP</span><h3>${mock ? 'Connect the real house' : 'Manage your mappings'}</h3><p>${mock ? 'Set HA_URL and HA_TOKEN on the server and map your entities in the private device config. Follow the repository’s Home Assistant setup guide.' : 'Only mapped devices and scenes are exposed here. Edit the private device config and restart this app to change the mappings.'}</p></article><article class="card"><span class="eyebrow">SELF-HOSTED BY DESIGN</span><h3>Stay close to home</h3><p>Run locally or reach the homelab over your LAN or Tailscale. Follow the repository’s deployment guide before opening network access.</p></article></div>`;
+  return `<div class="page-intro"><span class="eyebrow">ROOM TO GROW</span><h2>A home that grows with you.</h2><p>See which backend powers your devices and whether it’s ready.</p></div><section class="card integration-card"><div class="integration-symbol">${icon('plug')}</div><div><span class="status-dot">Active provider · ${status}</span><h2>${mock ? 'Mock devices' : 'Home Assistant'}</h2><p>${description}</p>${actions}</div></section><div id="vantage-root"></div>${state.role === 'owner' && shortcuts ? shortcutsCard(shortcuts) : ''}<div class="integration-grid"><article class="card"><span class="eyebrow">DEVICE SETUP</span><h3>${mock ? 'Connect the real house' : 'Manage your mappings'}</h3><p>${mock ? 'Set HA_URL and HA_TOKEN on the server and map your entities in the private device config. Follow the repository’s Home Assistant setup guide.' : 'Only mapped devices and scenes are exposed here. Edit the private device config and restart this app to change the mappings.'}</p></article><article class="card"><span class="eyebrow">SELF-HOSTED BY DESIGN</span><h3>Stay close to home</h3><p>Run locally or reach the homelab over your LAN or Tailscale. Follow the repository’s deployment guide before opening network access.</p></article></div>`;
 }
 async function loadVantage(root, result = null) {
   if (state.role !== 'owner' || state.view !== 'owner' || !root) return;
@@ -528,6 +563,21 @@ async function runChange(work) {
 document.addEventListener('click', async event => {
   const button = event.target.closest('button');
   if (!button) return;
+  if (button.dataset.copyShortcut) {
+    const field = document.getElementById(button.dataset.copyShortcut);
+    try {
+      await navigator.clipboard.writeText(field.textContent);
+      toast('Copied to clipboard.');
+    } catch {
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(field);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      toast('Copy the selected text manually.');
+    }
+    return;
+  }
   if (button.dataset.guideRevision) await loadGuideRevision(button);
   if (button.dataset.action === 'retry-guide-editor') {
     loadGuideEditor();
