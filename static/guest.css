@@ -34,7 +34,6 @@
 .guest-unlock-card input{width:100%;min-height:46px;border:1px solid #89947e;border-radius:8px;background:var(--surface);color:var(--text);padding:10px 12px;font-size:16px}
 .guest-unlock-card .primary{width:100%;min-height:46px;margin-top:14px;font-size:14px}
 #guest-unlock-error:not(:empty){margin-top:8px;color:#9c3030}
-.guest-owner-link{display:inline-flex;align-items:center;min-height:44px;margin-top:8px}
 .guest-guide [data-action="lock-guide"]{min-height:44px;margin-inline-start:12px;font-size:13px}
 @media(max-width:700px){
   .guest-guide .hero{min-height:200px}

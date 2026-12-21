@@ -53,6 +53,7 @@ class GuestPasscodeTests(unittest.TestCase):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
                 self.assertIn(b'id="guest-unlock-form"', response.data)
+                self.assertNotIn(b'href="/owner"', response.data)
                 self.assertNotIn(self.passcode.encode(), response.data)
         guide = self.client.get('/api/guide')
         self.assertEqual(guide.status_code, 401)
