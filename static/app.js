@@ -171,15 +171,15 @@ function weatherCard(weather) {
       <div class="weather-current"><span class="weather-icon">${icon(current.condition.icon)}</span>
         <div><strong>${temp(current.temperature)}</strong><p>${escape(current.condition.label)}</p></div>
       </div>
-      <p class="weather-range"><span>Today</span>${extremes(today)}</p>
+      ${today ? `<p class="weather-range"><span>Today</span>${extremes(today)}</p>` : ''}
       ${details ? `<p class="muted">${details}</p>` : ''}
     </div>
-    <div class="weather-outlook"><h3>3-day outlook</h3><ul>${forecast.map(day => `<li>
+    ${forecast.length ? `<div class="weather-outlook"><h3>${forecast.length}-day outlook</h3><ul>${forecast.map(day => `<li>
       <time datetime="${escape(day.date)}">${escape(weatherDay.format(new Date(day.date)))}</time>
       ${icon(day.condition.icon)}<span class="weather-condition">${escape(day.condition.label)}</span>
       <p class="weather-range">${extremes(day)}</p>
       ${day.precipitation == null ? '' : `<p class="muted">${Math.round(day.precipitation)}% precip.</p>`}
-    </li>`).join('')}</ul></div>
+    </li>`).join('')}</ul></div>` : ''}
     <p class="weather-source muted">${weather.status === 'stale' ? 'Last available forecast · ' : ''}<a href="https://open-meteo.com/">Weather data by Open-Meteo</a></p>
   </section>`;
 }

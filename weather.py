@@ -5,10 +5,11 @@ import os
 import threading
 import time
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from http.client import HTTPException
 from urllib.parse import urlencode
 from urllib.request import urlopen
+from zoneinfo import ZoneInfo
 
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
@@ -119,6 +120,7 @@ class CacheEntry:
     fresh_until: float = 0
     retry_at: float = 0
     pending: threading.Event | None = None
+    requested_date: str | None = None
 
 
 class WeatherCache:
@@ -139,19 +141,29 @@ class WeatherCache:
                 self._entry = CacheEntry(settings)
             entry = self._entry
             now = time.monotonic()
-            if now >= max(entry.fresh_until, entry.retry_at) and entry.pending is None:
+            zone = ZoneInfo(settings.timezone)
+            today = datetime.now(zone).date().isoformat()
+            past_forecast = entry.data is not None and entry.data["today"]["date"] < today
+            needs_refresh = now >= entry.fresh_until or (past_forecast and entry.requested_date != today)
+            if needs_refresh and now >= entry.retry_at and entry.pending is None:
+                entry.requested_date = today
                 entry.pending = threading.Event()
                 threading.Thread(target=self._refresh, args=(entry,), daemon=True).start()
             pending = entry.pending
             if not wait or pending is None or entry.data is not None:
-                return self._present(entry)
+                return self._present(entry, today)
         pending.wait(TIMEOUT)
         with self._lock:
-            return self._present(entry)
+            return self._present(entry, datetime.now(zone).date().isoformat())
 
     @staticmethod
-    def _present(entry):
+    def _present(entry, today):
         if entry.data is not None:
+            if entry.data["today"]["date"] < today:
+                forecast = entry.data["forecast"]
+                return dict(entry.data, status="stale",
+                            today=next((day for day in forecast if day["date"] == today), None),
+                            forecast=[day for day in forecast if day["date"] > today])
             return dict(entry.data, status="ready" if time.monotonic() < entry.fresh_until else "stale")
         return {"status": "loading" if entry.pending else "unavailable"}
 

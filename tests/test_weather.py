@@ -5,6 +5,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 from urllib.error import URLError
@@ -114,6 +115,34 @@ class WeatherTests(unittest.TestCase):
         with mock.patch("weather.urlopen", return_value=io.StringIO('{"current": {}, "daily": {}}')):
             result = WeatherCache().get(COORDINATES, "UTC", wait=True)
         self.assertEqual(result, {"status": "unavailable"})
+
+    def test_local_midnight_refreshes_even_within_ttl_and_trims_stale_days(self):
+        cache = WeatherCache()
+        zone = "America/Los_Angeles"
+        with (mock.patch("weather.time") as clock, mock.patch("weather.datetime") as calendar,
+              mock.patch("weather.urlopen", side_effect=upstream_response) as call):
+            now = datetime(2030, 1, 2, 7, 59, tzinfo=timezone.utc)
+            calendar.now.side_effect = lambda tz: now.astimezone(tz)
+            clock.monotonic.return_value = 1
+            before = cache.get(COORDINATES, zone, wait=True)
+            self.assertEqual((before["status"], before["today"]["date"]), ("ready", "2030-01-01"))
+
+            now = now.replace(hour=8, minute=1)
+            clock.monotonic.return_value += 120
+            call.side_effect = TimeoutError
+            after = cache.get(COORDINATES, zone)
+            self.assertEqual((after["status"], after["today"]["date"]), ("stale", "2030-01-02"))
+            self.assertEqual(after["today"]["high"], 75)
+            self.assertEqual([day["date"] for day in after["forecast"]], ["2030-01-03", "2030-01-04"])
+            pending = cache._entry.pending
+            if pending:
+                pending.wait(TIMEOUT)
+            self.assertEqual(cache.get(COORDINATES, zone), after)
+            self.assertEqual(call.call_count, 2)
+
+            now = now.replace(day=5)
+            expired = cache.get(COORDINATES, zone)
+            self.assertEqual((expired["status"], expired["today"], expired["forecast"]), ("stale", None, []))
 
     def test_unconfigured_does_not_request_weather(self):
         app = self.make_app(weather={"latitude": None, "longitude": 0})
