@@ -26,6 +26,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.urls import iri_to_uri
 
+from babybuddy import register_babybuddy_routes
 from cf_access import CloudflareAccess
 from devices import DeviceAdapter, DeviceBackendError, HomeAssistantAdapter, MockDevices, load_device_inventory
 from guest_invites import active_invite, code_hash, init_guest_invites_db, redeem_invite, register_guest_invites_routes
@@ -274,6 +275,9 @@ def create_app(config=None):
         API_TOKEN=os.environ.get("API_TOKEN", ""),
         VANTAGE_URL=os.environ.get("VANTAGE_URL", ""),
         VANTAGE_PUBLIC_URL=os.environ.get("VANTAGE_PUBLIC_URL", ""),
+        BABYBUDDY_URL=os.environ.get("BABYBUDDY_URL", ""),
+        BABYBUDDY_API_KEY=os.environ.get("BABYBUDDY_API_KEY", ""),
+        BABYBUDDY_PUBLIC_URL=os.environ.get("BABYBUDDY_PUBLIC_URL", ""),
         HEALTHCHECKS_URL=os.environ.get("HEALTHCHECKS_URL", ""),
         HEALTHCHECKS_API_KEY=os.environ.get("HEALTHCHECKS_API_KEY", ""),
         HEALTHCHECKS_PUBLIC_URL=os.environ.get("HEALTHCHECKS_PUBLIC_URL", ""),
@@ -471,6 +475,7 @@ def create_app(config=None):
     register_inventory_routes(app, database, owner_only, house_today)
     register_vantage_routes(app, owner_only)
     register_monitoring_routes(app, owner_only)
+    register_babybuddy_routes(app, owner_only)
     app.register_blueprint(create_shortcuts_blueprint(adapter))
 
     @app.before_request
