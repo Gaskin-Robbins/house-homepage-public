@@ -1,0 +1,41 @@
+[data-local-weather]:not(:empty) { margin-block: 16px 24px; }
+.weather-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
+  align-items: start;
+  gap: 14px 24px;
+  padding: clamp(16px, 3vw, 24px);
+}
+.weather-card > p { grid-column: 1 / -1; }
+.weather-card .muted { font-size: 13px; line-height: 1.5; }
+.weather-location { overflow-wrap: anywhere; }
+.weather-current { display: flex; align-items: center; gap: 12px; margin-block: 10px; }
+.weather-current strong { font-size: 32px; line-height: 1.1; }
+.weather-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 46px;
+  height: 46px;
+  border-radius: 12px;
+  background: var(--sage);
+  color: var(--accent);
+}
+.weather-icon .icon { width: 26px; height: 26px; }
+.weather-range { display: flex; flex-wrap: wrap; gap: 0 8px; font-size: 13px; }
+.weather-summary .weather-range { font-weight: 600; margin-bottom: 3px; }
+.weather-outlook ul {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.weather-outlook li { padding: 10px; border: 1px solid var(--border); border-radius: 10px; }
+.weather-outlook time { display: block; font-size: 13px; font-weight: 600; }
+.weather-outlook .icon { display: block; margin-block: 5px; color: var(--accent); }
+.weather-condition { display: block; font-size: 13px; line-height: 1.3; overflow-wrap: anywhere; }
+.weather-outlook .weather-range { margin-block: 4px; }
+.weather-source { border-top: 1px solid var(--border); padding-top: 9px; }
+@media (max-width: 900px) { .weather-card { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 420px) { .weather-outlook li { padding: 7px; } }

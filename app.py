@@ -34,6 +34,7 @@ from shortcuts import authorize_shortcuts, create_shortcuts_blueprint, shortcuts
 from systems import init_systems_db, register_systems_routes
 from todos import calendar_text, parse_due_date, roll_due_date, valid_recurrence
 from vantage import register_vantage_routes
+from weather import WeatherCache, validate_config as validate_weather_config
 
 ROOT = Path(__file__).parent
 DEFAULT_PORT = 8765
@@ -169,7 +170,11 @@ def parse_house_guide(source):
     arrival_fields = ("arrival", "parking", "checkout")
     check_object(house, "house", ("name", "tagline", "timezone", "welcome"),
                  ("demo_content", "pickup", "maintenance", "contacts"),
-                 optional=("wifi", "house_rules", "address", *arrival_fields, "appliance_tips", "guest_url"))
+                 optional=("wifi", "house_rules", "address", *arrival_fields, "appliance_tips", "guest_url", "weather"))
+    if "weather" in house:
+        weather = house["weather"]
+        check_object(weather, "weather", (), optional=("latitude", "longitude", "location_name", "units"))
+        validate_weather_config(weather)
     for field in arrival_fields:
         if field in house and (not isinstance(house[field], str) or not house[field].strip()):
             raise ValueError(f"{field} must be non-empty text.")
@@ -230,11 +235,9 @@ def present_house_guide(house, timezone):
     pickup = house["pickup"]
     weekday = pickup["weekday"]
     delta = (weekday - today.weekday()) % 7
-    return {**house, "pickup": {**pickup, "date": (today + timedelta(days=delta)).isoformat(), "days_away": delta}}
-
-
-def load_house_guide(path):
-    return present_house_guide(*parse_house_guide(read_house_source(path)))
+    guide = {key: value for key, value in house.items() if key != "weather"}
+    guide["pickup"] = {**pickup, "date": (today + timedelta(days=delta)).isoformat(), "days_away": delta}
+    return guide
 
 
 def atomic_write_guide(path, source):
@@ -292,6 +295,7 @@ def create_app(config=None):
     else:
         guide_target = (Path(private).expanduser() if private else checkout) / "house.json"
     guide_lock = threading.Lock()
+    weather_cache = WeatherCache()
     access = CloudflareAccess(app.config["CF_ACCESS_TEAM_DOMAIN"], app.config["CF_ACCESS_AUD"],
                               app.config["CF_ACCESS_OWNER_EMAILS"])
     app.extensions["cf_access"] = access
@@ -566,14 +570,27 @@ def create_app(config=None):
                                secure=app.config["SESSION_COOKIE_SECURE"])
         return response
 
-    def read_guide():
+    def read_guide_config():
         try:
             with guide_lock:
-                return load_house_guide(app.config["HOUSE_CONFIG"])
+                return parse_house_guide(read_house_source(app.config["HOUSE_CONFIG"]))
         except ValueError as error:
             message = f"Check {Path(app.config['HOUSE_CONFIG']).name}: {error}"
             app.logger.warning("%s", message)
             raise ValueError(message) from None
+
+    def read_guide():
+        return present_house_guide(*read_guide_config())
+
+    def weather_payload(house, *, wait=False):
+        return weather_cache.get(house.get("weather", {}), house["timezone"], wait=wait)
+
+    def guide_with_weather(house, timezone):
+        guide = present_house_guide(house, timezone)
+        weather = weather_payload(house)
+        if weather["status"] != "unconfigured":
+            guide["weather"] = weather
+        return guide
 
     def invite_guest_url():
         if guest_public_url:
@@ -586,15 +603,28 @@ def create_app(config=None):
 
     register_guest_invites_routes(app, database, owner_only, key_bytes, invite_guest_url)
 
+    def guest_unlock_required():
+        error = "Guest invite code required." if invite_mode else "Guest passcode required."
+        return jsonify(error=error, code="guest_passcode_required"), 401
+
     @app.get("/api/guide")
     def guide():
         if not guest_access():
-            error = "Guest invite code required." if invite_mode else "Guest passcode required."
-            return jsonify(error=error, code="guest_passcode_required"), 401
+            return guest_unlock_required()
         try:
-            return jsonify(read_guide())
+            return jsonify(guide_with_weather(*read_guide_config()))
         except ValueError as error:
             return jsonify(error=str(error), code="invalid_house_guide"), 503
+
+    @app.get("/api/weather")
+    def weather():
+        if not guest_access():
+            return guest_unlock_required()
+        try:
+            house, _ = read_guide_config()
+        except ValueError:
+            return jsonify(status="unavailable")
+        return jsonify(weather_payload(house, wait=True))
 
     @app.get("/guest/card")
     def arrival_card():
@@ -707,7 +737,8 @@ def create_app(config=None):
                     app.logger.error("Could not save the guide revision.")
                     return jsonify(error="Could not save the guide revision. The published guide was not changed; try again."), 503
                 app.config["HOUSE_CONFIG"] = guide_target
-            return jsonify(source=source, base=guide_version(source), guide=present_house_guide(*parsed), revisions=guide_revisions())
+            revisions = guide_revisions()
+        return jsonify(source=source, base=guide_version(source), guide=guide_with_weather(*parsed), revisions=revisions)
 
     @app.get("/api/owner/guide/revisions/<int:revision_id>")
     @owner_only

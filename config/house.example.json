@@ -2,6 +2,7 @@
   "name": "Our house",
   "tagline": "A work in progress. A place to call home.",
   "timezone": "America/Los_Angeles",
+  "weather": {"latitude": null, "longitude": null, "location_name": "Sample Town (fictional)", "units": "fahrenheit"},
   "demo_content": true,
   "pickup": {"weekday": 2, "time": "7:00 AM", "bins": "Trash + recycling", "instructions": "Roll both bins to the curb the evening before. Leave a little space between them, and bring them back after collection."},
   "welcome": "We're glad you're here. A few little things to help you settle in and feel at home.",

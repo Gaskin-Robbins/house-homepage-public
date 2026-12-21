@@ -56,6 +56,14 @@ The guide and **Printable arrival card** share four optional fields: `arrival`, 
 
 Every supplied schedule, contact, and maintenance suggestion is a placeholder. Confirm them before relying on the guide. Set `demo_content` to `false` only after replacing the sample details. The guest guide is intentionally readable without a login by anyone who can reach this server. Owner access is password-protected on the server, not just hidden in navigation.
 
+## Local weather (optional)
+
+The owner overview and guest guide show current conditions, today's high and low, and a three-day outlook from [Open-Meteo](https://open-meteo.com/). No API key is needed. In your **private** `house.json` (or the owner's House guide JSON editor when writable), set both `weather.latitude` and `weather.longitude` to numeric coordinates for a nearby town center. Use `weather.location_name` for an optional guest-visible label and `weather.units` for `fahrenheit` (default, with mph wind) or `celsius` (with km/h wind). Forecast dates use the house's `timezone`. The bundled example uses null coordinates and a fictional label; leave either coordinate unset or null to hide weather.
+
+Non-blank `WEATHER_LATITUDE`, `WEATHER_LONGITUDE`, `WEATHER_LOCATION_NAME`, and `WEATHER_UNITS` override the corresponding JSON values. Set them in a private Compose `.env` or the native service environment, and recreate or restart the service after changing environment variables. Remove or clear any coordinate overrides as well if disabling weather.
+
+Only the server contacts Open-Meteo, sending the configured coordinates and timezone. Coordinates are not included in guest or weather API responses; use approximate area coordinates and never commit a real house location. The server caches results in memory for 15 minutes. The guide loads without waiting for a refresh; a cold cache briefly shows a loading state. If Open-Meteo fails, the widget shows the last available forecast or a temporary-unavailability message without blocking the guide.
+
 ## Home inventory (owner only)
 
 Open **Inventory** from the owner sidebar to track belongings by room, category, or tag. Set the quantity and optional purchase price per unit (USD). The totals count matching records and sum known unit prices multiplied by quantity; items without a price add no value. **Expiring warranties** shows warranties due today or within the next 30 days.
@@ -140,7 +148,7 @@ To switch an existing deployment to invite-only access, set `GUEST_ACCESS_MODE=i
 
 In **Owner space → Connections → Guest Invites**, create an invite with a label and expiry. Copy the code or link when it is shown; it won’t be shown again. Behind an HTTPS reverse proxy or on a separate guest hostname, set `GUEST_PUBLIC_URL=https://guest.example.com/guest` (using your guest-facing URL) in the private Compose `.env` or native service environment. Invite links use that URL first, then the private guide's `guest_url`, then the app's request address for local use. The app does not infer HTTPS from forwarded headers. A generated link carries its code in a URL fragment, which the unlock page removes before redeeming it by POST. Share links and codes privately; don’t put them in the guide, printable card or Git.
 
-The guide at `/` and `/guest`, its `/api/guide` data, and the printable `/guest/card` require a guest unlock or an existing owner session. Guest access lasts up to 12 hours and ends as soon as an invite expires, is revoked, or is deleted; **Lock guest guide** clears the cookie on that browser. The owner and guest attempt limits are independent (10 attempts each per minute per process).
+The guide at `/` and `/guest`, its `/api/guide` data, `GET /api/weather`, and the printable `/guest/card` require a guest unlock or an existing owner session. Guest access lasts up to 12 hours and ends as soon as an invite expires, is revoked, or is deleted; **Lock guest guide** clears the cookie on that browser. The owner and guest attempt limits are independent (10 attempts each per minute per process).
 
 For legacy compatibility, leaving `GUEST_ACCESS_MODE` blank preserves the original behavior: the guide is open unless `GUEST_PASSCODE` is explicitly set. If you leave a passcode configured in invite mode, it remains a separate fallback that is not affected by invite revocation. Remove it to require invites exclusively. Changing or removing it and restarting invalidates passcode-based sessions.
 
@@ -151,7 +159,7 @@ For a separate guest-only LAN listener or Cloudflare Tunnel hostname, use HTTPS 
 | GET, HEAD | `/`, `/guest`, `/guest/card`, `/api/guide`, `/api/session`, `/healthz`, `/static/*` |
 | POST | `/api/guest/unlock`, `/api/guest/lock` |
 
-`GET /api/session` lets the guide initialize; it is not a login endpoint. Deny everything else (including `/owner`, `/api/login`, `/api/logout`, `/api/guest/invites` and its subpaths, and all other owner and Shortcuts APIs) with 403. Keep owner sign-in on a separate private Tailscale HTTPS or Access-protected hostname. The guest endpoints are unchanged; an existing guest-only allowlist does not need new routes. Do not cache guest pages or API responses at the proxy or tunnel. Before sharing the URL, verify the invite prompt and one-tap link, and confirm owner routes are blocked on the guest hostname.
+`GET /api/session` lets the guide initialize; it is not a login endpoint. The widget uses the weather payload embedded in `/api/guide`, so existing nginx allowlists need no changes. If a guest-facing API client needs standalone weather, add only exact-path `GET` and `HEAD` access to `/api/weather` (the same guest gate still applies). Deny everything else (including `/owner`, `/api/login`, `/api/logout`, `/api/guest/invites` and its subpaths, and all other owner and Shortcuts APIs) with 403. Keep owner sign-in on a separate private Tailscale HTTPS or Access-protected hostname. Do not cache guest pages or API responses at the proxy or tunnel. Before sharing the URL, verify the invite prompt and one-tap link, and confirm owner routes are blocked on the guest hostname.
 
 ### Backups and operations
 

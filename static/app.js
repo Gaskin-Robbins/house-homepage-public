@@ -15,6 +15,12 @@ const icons = {
   shield: '<path d="m12 2 8 4v6c0 6-8 10-8 10S4 18 4 12V6Z"/><path d="m8 12 3 3 5-6"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/>',
   moon: '<path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>',
+  cloud: '<path d="M6 18a4 4 0 1 1 .6-8A6 6 0 0 1 18 11a3.5 3.5 0 0 1-.5 7Z"/>',
+  'partly-cloudy': '<path d="M10 20a3.5 3.5 0 1 1 .5-7A5 5 0 0 1 20 15a2.5 2.5 0 0 1-.5 5ZM7 2v2M2 8h2m-.5-4.5 1.4 1.4M11 3l-1 2M3 12l2-1m.5-1a3 3 0 0 1 4-4"/>',
+  fog: '<path d="M5 14a3.5 3.5 0 0 1 1-7 5.5 5.5 0 0 1 10.5 1 3 3 0 0 1 2.5 6M5 17h14M8 21h8"/>',
+  rain: '<path d="M6 15a3.5 3.5 0 1 1 .5-7 5.5 5.5 0 0 1 10.5 1 3 3 0 0 1 1 6ZM8 18l-1 3m6-3-1 3m6-3-1 3"/>',
+  snow: '<path d="M6 15a3.5 3.5 0 1 1 .5-7 5.5 5.5 0 0 1 10.5 1 3 3 0 0 1 1 6ZM8 19v.1m4 2v.1m4-2v.1"/>',
+  storm: '<path d="M6 15a3.5 3.5 0 1 1 .5-7 5.5 5.5 0 0 1 10.5 1 3 3 0 0 1 1 6M13 12l-4 6h5l-3 5"/>',
   leaf: '<path d="M20 3C6 0 1 8 6 16c8 7 17 0 14-13ZM4 21l11-12"/>',
   trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',
   phone: '<path d="M7 3H3c-1 10 8 19 18 18v-4l-5-2-2 2a17 17 0 0 1-7-7l2-2Z"/>',
@@ -143,6 +149,68 @@ function quickScenes() {
     return `<button data-scene="${id}" ${!mapped || health === 'unreachable' ? 'disabled' : ''}><span class="scene-icon ${id}">${icon(symbol)}</span><span><strong>${name}</strong><small>${detail}</small></span>${icon('arrow')}</button>`;
   }).join('')}</div></section>`;
 }
+const weatherDay = new Intl.DateTimeFormat(undefined, {weekday:'short', timeZone:'UTC'});
+function weatherCard(weather) {
+  if (!weather) return '';
+  if (!weather.current) {
+    const message = weather.status === 'loading' ? 'Getting the local forecast…' : 'Weather is temporarily unavailable.';
+    return `<section class="card weather-card"><h2>Local weather</h2><p class="muted" role="status">${message}</p></section>`;
+  }
+  const {current, today, forecast, location_name, wind_unit} = weather;
+  const scale = weather.units === 'celsius' ? 'C' : 'F';
+  const temp = value => `${Math.round(value)}°${scale}`;
+  const extremes = day => `<span>High ${temp(day.high)}</span><span>Low ${temp(day.low)}</span>`;
+  const details = [
+    current.feels_like != null ? `Feels like ${temp(current.feels_like)}` : '',
+    current.wind_speed != null ? `Wind ${Math.round(current.wind_speed)} ${escape(wind_unit)}` : '',
+    current.humidity != null ? `Humidity ${Math.round(current.humidity)}%` : '',
+  ].filter(Boolean).join(' · ');
+  return `<section class="card weather-card" aria-label="Local weather">
+    <div class="weather-summary"><h2>Local weather</h2>
+      ${location_name ? `<p class="muted weather-location">${escape(location_name)}</p>` : ''}
+      <div class="weather-current"><span class="weather-icon">${icon(current.condition.icon)}</span>
+        <div><strong>${temp(current.temperature)}</strong><p>${escape(current.condition.label)}</p></div>
+      </div>
+      ${today ? `<p class="weather-range"><span>Today</span>${extremes(today)}</p>` : ''}
+      ${details ? `<p class="muted">${details}</p>` : ''}
+    </div>
+    ${forecast.length ? `<div class="weather-outlook"><h3>${forecast.length}-day outlook</h3><ul>${forecast.map(day => `<li>
+      <time datetime="${escape(day.date)}">${escape(weatherDay.format(new Date(day.date)))}</time>
+      ${icon(day.condition.icon)}<span class="weather-condition">${escape(day.condition.label)}</span>
+      <p class="weather-range">${extremes(day)}</p>
+      ${day.precipitation == null ? '' : `<p class="muted">${Math.round(day.precipitation)}% precip.</p>`}
+    </li>`).join('')}</ul></div>` : ''}
+    <p class="weather-source muted">${weather.status === 'stale' ? 'Last available forecast · ' : ''}<a href="https://open-meteo.com/">Weather data by Open-Meteo</a></p>
+  </section>`;
+}
+const weatherSlot = weather => weather ? `<div data-local-weather>${weatherCard(weather)}</div>` : '';
+function setGuide(guide) {
+  state.guide = guide;
+  if (['loading', 'stale'].includes(guide.weather?.status)) refreshWeather(guide);
+}
+async function refreshWeather(guide) {
+  // Use the existing guest proxy allowlist.
+  for (const delay of [500, 1200, 1800]) {
+    await new Promise(resolve => setTimeout(resolve, delay));
+    if (state.guide !== guide) return;
+    try {
+      const {weather} = await api('/guide');
+      if (state.guide !== guide) return;
+      const previous = guide.weather?.status;
+      guide.weather = weather;
+      const slot = document.querySelector('[data-local-weather]');
+      if (slot && weather?.status !== previous) slot.innerHTML = weatherCard(weather);
+      if (!['loading', 'stale'].includes(weather?.status)) return;
+    } catch {
+      break;
+    }
+  }
+  if (state.guide === guide && guide.weather?.status === 'loading') {
+    guide.weather = {status:'unavailable'};
+    const slot = document.querySelector('[data-local-weather]');
+    if (slot) slot.innerHTML = weatherCard(guide.weather);
+  }
+}
 function overview() {
   const lights = state.devices.filter(device => device.kind === 'light' && device.on).length;
   const climate = state.devices.find(device => device.kind === 'climate' && device.temperature != null);
@@ -152,7 +220,7 @@ function overview() {
   const rooms = deviceRooms();
   const devices = state.devices.filter(device => !state.room || state.room === device.room);
   const empty = health === 'unreachable' ? 'Device controls will return when Home Assistant reconnects.' : mock ? 'No mock devices configured.' : 'No Home Assistant devices mapped.';
-  return `${hero(false)}<div class="stats"><div>${icon('light')}<strong>${health === 'unreachable' ? 'Lights unavailable' : `${lights} lights on`}</strong><span>A little glow</span></div><div>${icon('climate')}<strong>${climate ? `${climate.temperature}${climate.temperature_unit ?? '°F'} inside` : 'No temperature reading'}</strong><span>${mock ? 'Simulated reading' : 'Home Assistant reading'}</span></div><div>${icon('shield')}<strong>${mock ? 'Mock devices' : 'Home Assistant'}</strong><span>${backendStatus}</span></div></div>${quickScenes()}<div class="dashboard-bottom"><section class="rooms-section"><div class="section-heading"><div><h2>Around the house <span class="count">${devices.length}</span></h2><p>All your everyday comforts.</p></div><button class="text-button" data-nav="integrations">Connections ${icon('arrow')}</button></div><div class="room-tabs" role="group" aria-label="Filter devices by room">${rooms.map((room, index) => `<button data-room="${index}" class="${state.room === room ? 'selected' : ''}" aria-pressed="${state.room === room}">${room ? escape(room) : 'All rooms'}</button>`).join('')}</div><div class="devices">${devices.map(deviceCard).join('') || `<p class="muted">${empty}</p>`}</div></section><aside class="right-rail">${pickupCard(true)}<article class="card house-note"><span class="note-icon">${icon('tool')}</span><p class="eyebrow">A NEW CHAPTER</p><h3>Good things take<br>a little time.</h3><p class="muted small">An old house, a fresh start. Keep the next little jobs in one place.</p><button class="text-button" data-nav="maintenance">House to-dos ${icon('arrow')}</button></article><button class="guest-link" data-action="guest">${icon('book')} Take a peek at the guest guide ${icon('arrow')}</button></aside></div>`;
+  return `${hero(false)}<div class="stats"><div>${icon('light')}<strong>${health === 'unreachable' ? 'Lights unavailable' : `${lights} lights on`}</strong><span>A little glow</span></div><div>${icon('climate')}<strong>${climate ? `${climate.temperature}${climate.temperature_unit ?? '°F'} inside` : 'No temperature reading'}</strong><span>${mock ? 'Simulated reading' : 'Home Assistant reading'}</span></div><div>${icon('shield')}<strong>${mock ? 'Mock devices' : 'Home Assistant'}</strong><span>${backendStatus}</span></div></div>${weatherSlot(state.guide.weather)}${quickScenes()}<div class="dashboard-bottom"><section class="rooms-section"><div class="section-heading"><div><h2>Around the house <span class="count">${devices.length}</span></h2><p>All your everyday comforts.</p></div><button class="text-button" data-nav="integrations">Connections ${icon('arrow')}</button></div><div class="room-tabs" role="group" aria-label="Filter devices by room">${rooms.map((room, index) => `<button data-room="${index}" class="${state.room === room ? 'selected' : ''}" aria-pressed="${state.room === room}">${room ? escape(room) : 'All rooms'}</button>`).join('')}</div><div class="devices">${devices.map(deviceCard).join('') || `<p class="muted">${empty}</p>`}</div></section><aside class="right-rail">${pickupCard(true)}<article class="card house-note"><span class="note-icon">${icon('tool')}</span><p class="eyebrow">A NEW CHAPTER</p><h3>Good things take<br>a little time.</h3><p class="muted small">An old house, a fresh start. Keep the next little jobs in one place.</p><button class="text-button" data-nav="maintenance">House to-dos ${icon('arrow')}</button></article><button class="guest-link" data-action="guest">${icon('book')} Take a peek at the guest guide ${icon('arrow')}</button></aside></div>`;
 }
 const staySections = [['arrival','Arrival'],['parking','Parking'],['checkout','Checkout'],['appliance-tips','Appliance quick tips']];
 const guideSections = [...staySections,['pickup','Trash pickup'],['wifi','Wi-Fi'],['rules','House rules'],['care','House care'],['contacts','Contacts']];
@@ -166,6 +234,7 @@ function guidePage(guest, guide = state.guide, preview = false) {
       ${guideSections.map(([id,label]) => `<a href="/guest#guest-${id}">${label}</a>`).join('')}
     </nav>`}
     ${hero(true, guide)}
+    ${preview ? '' : weatherSlot(guide.weather)}
     ${preview ? '' : `<a class="arrival-card-link" href="/guest/card">${icon('book')} Printable arrival card ${icon('arrow')}</a>`}
     ${!preview && state.guest_gate && state.role !== 'owner' ? '<button class="text-button" data-action="lock-guide">Lock guest guide</button>' : ''}
     <div class="stay-details">
@@ -316,7 +385,7 @@ async function publishGuide() {
   try {
     const result = await api('/owner/guide/publish', 'POST', {source:editor.draft, base:editor.base});
     if (state.guideEditor !== editor) return;
-    state.guide = result.guide;
+    setGuide(result.guide);
     Object.assign(editor, {source:result.source, base:result.base, draft:result.source, preview:result.guide, dirty:false,
       revisions:result.revisions, message:'Guide published. Guests can see it now.'});
     toast(editor.message);
@@ -761,7 +830,7 @@ document.querySelector('#login-form').addEventListener('submit', async event => 
   const submit = event.target.querySelector('[type=submit]'); submit.disabled=true;
   try {
     const response = await api('/login','POST',{password:new FormData(event.target).get('password')}); Object.assign(state,response);
-    if (!state.guide) state.guide = await api('/guide');
+    if (!state.guide) setGuide(await api('/guide'));
     await loadOwner(); state.view='owner'; state.tab='overview'; restoreOwnerLocation(); document.querySelector('#login-dialog').close(); event.target.reset(); render('#main-heading'); toast('Welcome home.');
   } catch(error) {
     document.querySelector('#password').setAttribute('aria-invalid','true');
@@ -774,7 +843,7 @@ async function init() {
   try {
     const linkError = await linkedGuestUnlock;
     Object.assign(state, await api('/session'));
-    state.guide = await api('/guide');
+    setGuide(await api('/guide'));
     if (state.role === 'owner') { await loadOwner(); state.view=location.pathname === '/guest' ? 'guest' : 'owner'; restoreOwnerLocation(); }
     const guideTarget = guideSections.some(([id]) => location.hash === `#guest-${id}`) ? location.hash.slice(1) : '';
     if (guideTarget) state.view = 'guest';
