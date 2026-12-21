@@ -28,6 +28,7 @@ from werkzeug.urls import iri_to_uri
 
 from cf_access import CloudflareAccess
 from devices import DeviceAdapter, DeviceBackendError, HomeAssistantAdapter, MockDevices, load_device_inventory
+from guest_invites import active_invite, code_hash, init_guest_invites_db, redeem_invite, register_guest_invites_routes
 from inventory import init_inventory_db, register_inventory_routes
 from shortcuts import authorize_shortcuts, create_shortcuts_blueprint, shortcuts_catalog
 from systems import init_systems_db, register_systems_routes
@@ -268,7 +269,9 @@ def create_app(config=None):
         CF_ACCESS_TEAM_DOMAIN=os.environ.get("CF_ACCESS_TEAM_DOMAIN", ""),
         CF_ACCESS_AUD=os.environ.get("CF_ACCESS_AUD", ""),
         CF_ACCESS_OWNER_EMAILS=os.environ.get("CF_ACCESS_OWNER_EMAILS", ""),
+        GUEST_ACCESS_MODE=os.environ.get("GUEST_ACCESS_MODE", ""),
         GUEST_PASSCODE=os.environ.get("GUEST_PASSCODE", ""),
+        GUEST_PUBLIC_URL=os.environ.get("GUEST_PUBLIC_URL", ""),
         SECRET_KEY=os.environ.get("SESSION_SECRET", ""),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Strict",
@@ -278,6 +281,9 @@ def create_app(config=None):
     )
     if config:
         app.config.update(config)
+    guest_public_url = app.config["GUEST_PUBLIC_URL"]
+    if guest_public_url and not valid_guest_url(guest_public_url):
+        raise RuntimeError("GUEST_PUBLIC_URL must be an absolute HTTP or HTTPS URL without credentials.")
     private = os.environ.get("CONFIG_DIR")
     checkout = Path(os.environ.get("CHECKOUT_CONFIG_DIR") or ROOT / "config")
     selected_guide = Path(app.config["HOUSE_CONFIG"])
@@ -310,13 +316,19 @@ def create_app(config=None):
     uses_demo_password = app.config["DEMO_MODE"] and not owner_password and not access.enabled
     password = "welcome-home" if uses_demo_password else owner_password
     password_hash = generate_password_hash(password) if password else None
+    guest_mode = app.config["GUEST_ACCESS_MODE"].strip().lower()
+    if guest_mode not in {"", "invite"}:
+        raise RuntimeError("GUEST_ACCESS_MODE must be empty or 'invite'.")
+    invite_mode = guest_mode == "invite"
+    key = app.config["SECRET_KEY"]
+    key_bytes = key.encode("utf-8") if isinstance(key, str) else key
     guest_passcode = app.config["GUEST_PASSCODE"].encode("utf-8")
-    guest_signer = None
+    invite_signer = URLSafeTimedSerializer(key, salt="house-guest-invite-session") if invite_mode else None
+    passcode_signer = None
     if guest_passcode:
-        key = app.config["SECRET_KEY"]
-        guest_salt = hmac.digest(key.encode("utf-8") if isinstance(key, str) else key,
-                                 b"house-guest:" + guest_passcode, "sha256")
-        guest_signer = URLSafeTimedSerializer(key, salt=guest_salt)
+        guest_salt = hmac.digest(key_bytes, b"house-guest:" + guest_passcode, "sha256")
+        passcode_signer = URLSafeTimedSerializer(key, salt=guest_salt)
+    guest_gate = invite_mode or bool(guest_passcode)
     guest_lifetime = int(app.permanent_session_lifetime.total_seconds())
     database = data_dir / "house.sqlite3"
     try:
@@ -376,6 +388,7 @@ def create_app(config=None):
             db.execute("ALTER TABLE tasks ADD COLUMN system_id TEXT NOT NULL DEFAULT ''")
         init_systems_db(db)
         init_inventory_db(db, house_today)
+        init_guest_invites_db(db)
     owner_attempts = []
     guest_attempts = []
     attempts_lock = threading.Lock()
@@ -392,12 +405,21 @@ def create_app(config=None):
             return True
 
     def guest_access():
-        if guest_signer is None or owner_auth_method():
+        if not guest_gate or owner_auth_method():
             return True
-        try:
-            return guest_signer.loads(request.cookies.get(GUEST_COOKIE, ""), max_age=guest_lifetime) == "guest"
-        except BadData:
-            return False
+        cookie = request.cookies.get(GUEST_COOKIE, "")
+        if invite_signer is not None:
+            try:
+                invite_id = invite_signer.loads(cookie, max_age=guest_lifetime)
+                return isinstance(invite_id, str) and active_invite(database, invite_id)
+            except BadData:
+                pass
+        if passcode_signer is not None:
+            try:
+                return passcode_signer.loads(cookie, max_age=guest_lifetime) == "guest"
+            except BadData:
+                pass
+        return False
 
     def owner_required():
         return jsonify(error="Owner sign-in required."), 401
@@ -446,7 +468,9 @@ def create_app(config=None):
                 assertion = request.cookies.get("CF_Authorization")
             g.owner_email = access.owner_email(assertion)
         requires_owner = request.blueprint == "inventory" or (
-            guest_signer is not None and request.endpoint in owner_endpoints | {"logout"}
+            guest_gate and request.endpoint in owner_endpoints | {"logout"}
+        ) or (
+            request.endpoint in owner_endpoints and request.path.startswith("/api/guest/invites")
         )
         if requires_owner and not owner_auth_method():
             return owner_required()
@@ -454,14 +478,15 @@ def create_app(config=None):
             token = request.headers.get("X-CSRF-Token", "")
             if not token or not hmac.compare_digest(token.encode("utf-8"), csrf_token().encode("ascii")):
                 return jsonify(error="Session expired. Refresh the page and try again."), 403
-            if request.endpoint != "inventory.upload_attachment" and not request.is_json:
+            if request.endpoint not in {"inventory.upload_attachment", "revoke_guest_invite",
+                                        "delete_guest_invite"} and not request.is_json:
                 return jsonify(error="Expected a JSON request."), 415
 
     @app.after_request
     def security_headers(response):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Referrer-Policy"] = "no-referrer" if "invite" in request.args else "same-origin"
         response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -478,7 +503,7 @@ def create_app(config=None):
     def current_session():
         if "csrf" not in session:
             session["csrf"] = secrets.token_urlsafe(32)
-        guest_status = {"guest_gate": True} if guest_signer is not None else {}
+        guest_status = {"guest_gate": True} if guest_gate else {}
         method = owner_auth_method()
         return jsonify(role="owner" if method else "guest", auth_method=method, owner_email=g.get("owner_email"),
                        csrf=csrf_token(), demo=app.config["DEMO_MODE"], demo_password=uses_demo_password,
@@ -509,21 +534,28 @@ def create_app(config=None):
 
     @app.post("/api/guest/unlock")
     def unlock_guest():
-        if guest_signer is None:
+        if not guest_gate:
             return jsonify(ok=True)
         body = request.get_json()
-        if not isinstance(body, dict) or not isinstance(body.get("passcode"), str):
-            return jsonify(error="Enter your guest passcode."), 400
+        code = body.get("code", body.get("passcode")) if isinstance(body, dict) else None
+        if not isinstance(code, str):
+            return jsonify(error="Enter your invite code."), 400
         if not allow_attempt(guest_attempts):
             return jsonify(error="Too many attempts. Try again in a minute."), 429
+        signed = None
         try:
-            valid_passcode = hmac.compare_digest(body["passcode"].encode("utf-8"), guest_passcode)
+            if invite_mode:
+                invite_id = redeem_invite(database, code_hash(key_bytes, code))
+                if invite_id is not None:
+                    signed = invite_signer.dumps(invite_id)
+            if signed is None and passcode_signer is not None and hmac.compare_digest(code.encode("utf-8"), guest_passcode):
+                signed = passcode_signer.dumps("guest")
         except UnicodeEncodeError:
-            valid_passcode = False
-        if not valid_passcode:
-            return jsonify(error="That passcode isn't right. Please try again."), 401
+            pass
+        if signed is None:
+            return jsonify(error="That invite code isn't right or is no longer active. Please try again."), 401
         response = jsonify(ok=True)
-        response.set_cookie(GUEST_COOKIE, guest_signer.dumps("guest"), max_age=guest_lifetime,
+        response.set_cookie(GUEST_COOKIE, signed, max_age=guest_lifetime,
                             httponly=True, samesite="Strict", secure=app.config["SESSION_COOKIE_SECURE"])
         return response
 
@@ -543,10 +575,22 @@ def create_app(config=None):
             app.logger.warning("%s", message)
             raise ValueError(message) from None
 
+    def invite_guest_url():
+        if guest_public_url:
+            return guest_public_url
+        try:
+            configured = read_guide().get("guest_url")
+        except ValueError:
+            configured = None
+        return configured or request.url_root + "guest"
+
+    register_guest_invites_routes(app, database, owner_only, key_bytes, invite_guest_url)
+
     @app.get("/api/guide")
     def guide():
         if not guest_access():
-            return jsonify(error="Guest passcode required.", code="guest_passcode_required"), 401
+            error = "Guest invite code required." if invite_mode else "Guest passcode required."
+            return jsonify(error=error, code="guest_passcode_required"), 401
         try:
             return jsonify(read_guide())
         except ValueError as error:

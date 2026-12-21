@@ -200,3 +200,30 @@ class CloudflareAccessTests(unittest.TestCase):
         self.assertEqual(self.client.get(path, headers=bearer).status_code, 200)
         self.assertEqual(self.client.get("/api/devices", headers=bearer).status_code, 401)
         self.fetch.assert_not_called()
+
+    def test_access_owner_bypasses_invite_gate_and_manages_invites(self):
+        app = create_app({**self.config, "GUEST_ACCESS_MODE": "invite", "GUEST_PASSCODE": ""})
+        client = app.test_client()
+        path = "/api/guest/invites"
+        valid = {HEADER: self.assertion()}
+        self.assertEqual(client.get("/api/guide").status_code, 401)
+        self.assertEqual(client.get("/api/guide", headers=valid).status_code, 200)
+        session = client.get("/api/session", headers=valid).json
+        self.assertTrue(session["guest_gate"])
+        self.assertEqual(session["auth_method"], "cloudflare_access")
+        owner = {**valid, "X-CSRF-Token": session["csrf"]}
+        self.assertEqual(client.post(path, json={"label": "Fictional guests"}, headers=valid).status_code, 403)
+        invite = client.post(path, json={"label": "Fictional guests"}, headers=owner)
+        self.assertEqual(invite.status_code, 201)
+        item = f"{path}/{invite.json['id']}"
+        self.assertEqual(client.get(path, headers=valid).json["invites"][0]["id"], invite.json["id"])
+        self.assertEqual(client.post("/api/guest/unlock", json={"code": invite.json["code"]}).status_code, 200)
+        self.assertEqual(client.get("/api/guide").status_code, 200)
+        for method, url in (("GET", path), ("POST", path), ("POST", f"{item}/revoke"), ("DELETE", item)):
+            self.assertEqual(client.open(url, method=method, json={}).status_code, 401)
+        self.assertEqual(client.post(f"{item}/revoke", headers=valid).status_code, 403)
+        self.assertEqual(client.post(f"{item}/revoke", headers=owner).status_code, 200)
+        self.assertEqual(client.get("/api/guide").status_code, 401)
+        self.assertEqual(client.delete(item, headers=valid).status_code, 403)
+        self.assertEqual(client.delete(item, headers=owner).status_code, 200)
+        self.assertEqual(client.get(path, headers=valid).json["invites"], [])

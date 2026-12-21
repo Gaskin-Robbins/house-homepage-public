@@ -134,11 +134,15 @@ For non-Docker deployment, set `DEMO_MODE=false`, `SESSION_SECRET`, and `OWNER_P
 
 Keep `OWNER_PASSWORD` set for emergency access over Tailscale Serve or localhost, or leave it blank to disable password sign-in. The owner browser still needs CSRF protection for changes; Shortcuts still uses its own bearer token and should use a private route rather than the Access-protected hostname.
 
-### Optional guest passcode and guest-only listener
+### Guest invite codes and guest-only listener
 
-Set `GUEST_PASSCODE` in your private Compose `.env` (single-quote it if it contains a dollar sign), then re-create the container with `docker compose up -d`. For native installs, set it in the service environment and restart. Unset or empty leaves the guide open. Choose a passcode distinct from the owner password, share it privately, and keep it out of guide content, QR URLs, and Git.
+To switch an existing deployment to invite-only access, set `GUEST_ACCESS_MODE=invite` and remove or clear `GUEST_PASSCODE` in the private Compose `.env`, then re-create the service with `docker compose up --build -d`. For native installs, set the same variables in the service environment and restart. This locks the guide immediately, even before the first invite exists. The existing SQLite database is upgraded in place. Keep the same `SESSION_SECRET` across restarts: rotating it invalidates guest cookies and makes existing invite codes unusable.
 
-With a passcode set, the guest guide at `/` and `/guest`, its `/api/guide` data, and the printable `/guest/card` require a guest unlock or an existing owner session. A guest unlock lasts up to 12 hours and only grants access to the guide and card. **Lock guest guide** clears the browser’s guest cookie; changing the passcode and restarting invalidates all previously issued guest cookies. An owner already signed in on the same hostname can open the guide without entering the guest passcode. The owner and guest attempt limits are independent (10 attempts each per minute per process).
+In **Owner space → Connections → Guest Invites**, create an invite with a label and expiry. Copy the code or link when it is shown; it won’t be shown again. Behind an HTTPS reverse proxy or on a separate guest hostname, set `GUEST_PUBLIC_URL=https://guest.example.com/guest` (using your guest-facing URL) in the private Compose `.env` or native service environment. Invite links use that URL first, then the private guide's `guest_url`, then the app's request address for local use. The app does not infer HTTPS from forwarded headers. A generated link carries its code in a URL fragment, which the unlock page removes before redeeming it by POST. Share links and codes privately; don’t put them in the guide, printable card or Git.
+
+The guide at `/` and `/guest`, its `/api/guide` data, and the printable `/guest/card` require a guest unlock or an existing owner session. Guest access lasts up to 12 hours and ends as soon as an invite expires, is revoked, or is deleted; **Lock guest guide** clears the cookie on that browser. The owner and guest attempt limits are independent (10 attempts each per minute per process).
+
+For legacy compatibility, leaving `GUEST_ACCESS_MODE` blank preserves the original behavior: the guide is open unless `GUEST_PASSCODE` is explicitly set. If you leave a passcode configured in invite mode, it remains a separate fallback that is not affected by invite revocation. Remove it to require invites exclusively. Changing or removing it and restarting invalidates passcode-based sessions.
 
 For a separate guest-only LAN listener or Cloudflare Tunnel hostname, use HTTPS with `COOKIE_SECURE=true`. Route the public hostname through a guest-only reverse proxy, not directly to the app. Allow only:
 
@@ -147,7 +151,7 @@ For a separate guest-only LAN listener or Cloudflare Tunnel hostname, use HTTPS 
 | GET, HEAD | `/`, `/guest`, `/guest/card`, `/api/guide`, `/api/session`, `/healthz`, `/static/*` |
 | POST | `/api/guest/unlock`, `/api/guest/lock` |
 
-`GET /api/session` lets the guide initialize; it is not a login endpoint. Deny everything else (including `/owner`, `/api/login`, `/api/logout`, and all owner and Shortcuts APIs) with 403. Keep owner sign-in on a separate private Tailscale HTTPS or Access-protected hostname. Do not cache guest pages or API responses at the proxy or tunnel. Before sharing the URL, verify the passcode prompt, then confirm the guide works and owner routes are blocked on the guest hostname.
+`GET /api/session` lets the guide initialize; it is not a login endpoint. Deny everything else (including `/owner`, `/api/login`, `/api/logout`, `/api/guest/invites` and its subpaths, and all other owner and Shortcuts APIs) with 403. Keep owner sign-in on a separate private Tailscale HTTPS or Access-protected hostname. The guest endpoints are unchanged; an existing guest-only allowlist does not need new routes. Do not cache guest pages or API responses at the proxy or tunnel. Before sharing the URL, verify the invite prompt and one-tap link, and confirm owner routes are blocked on the guest hostname.
 
 ### Backups and operations
 
