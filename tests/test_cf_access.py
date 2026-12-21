@@ -137,7 +137,7 @@ class CloudflareAccessTests(unittest.TestCase):
         self.assert_guest({HEADER: unsigned})
         self.assertEqual(self.fetch.call_count, 1)
 
-    def test_jwks_cache_expires_and_rotated_kid_refreshes_immediately(self):
+    def test_jwks_cache_expires_and_rotated_kid_refreshes_after_cooldown(self):
         valid = {HEADER: self.assertion()}
         with mock.patch("jwt.jwk_set_cache.time.monotonic", return_value=100) as clock:
             for _ in range(2):
@@ -148,10 +148,18 @@ class CloudflareAccessTests(unittest.TestCase):
             self.assertEqual(self.fetch.call_count, 2)
             self.jwks = self.key_set(self.rotated_key, "key-two")
             rotated = {HEADER: self.assertion(key=self.rotated_key, kid="key-two")}
+            clock.return_value += 29
+            self.assertEqual(self.client.get("/api/devices", headers=rotated).status_code, 401)
+            for kid in ("unknown-one", "unknown-two"):
+                unknown = {HEADER: self.assertion(kid=kid)}
+                self.assertEqual(self.client.get("/api/devices", headers=unknown).status_code, 401)
+            self.assertEqual(self.fetch.call_count, 2)
+            clock.return_value += 1
             for _ in range(2):
                 self.assertEqual(self.client.get("/api/devices", headers=rotated).status_code, 200)
             self.assertEqual(self.fetch.call_count, 3)
             self.assertEqual(self.client.get("/api/devices", headers=valid).status_code, 401)
+            self.assertEqual(self.fetch.call_count, 3)
 
     def test_unavailable_or_invalid_jwks_fails_closed(self):
         self.fetch.side_effect = URLError("JWKS unavailable")

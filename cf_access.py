@@ -16,7 +16,7 @@ class CloudflareAccess:
             if url.scheme != "https" or not url.hostname or url.username is not None or url.path or url.query or url.fragment:
                 raise ValueError("CF_ACCESS_TEAM_DOMAIN must be an HTTPS origin.")
             self.jwks = jwt.PyJWKClient(f"{self.issuer}/cdn-cgi/access/certs", lifespan=300, timeout=3,
-                                        cooldown_duration=0)
+                                        cooldown_duration=30)
 
     @property
     def enabled(self):
