@@ -9,6 +9,7 @@ const icons = {
   tool: '<path d="m14 7 3 3 4-4a7 7 0 0 1-9 9l-6 6-3-3 6-6a7 7 0 0 1 9-9Z"/>',
   systems: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 8h16m-12-2h1"/><circle cx="12" cy="14" r="3.5"/>',
   inventory: '<path d="M4 8h16v13H4ZM3 3h18v5H3Zm7 9h4"/>',
+  homelab: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
   plug: '<path d="M8 2v5m8-5v5M6 7h12v3a6 6 0 0 1-12 0Zm6 9v6"/>',
   arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
   shield: '<path d="m12 2 8 4v6c0 6-8 10-8 10S4 18 4 12V6Z"/><path d="m8 12 3 3 5-6"/>',
@@ -37,6 +38,7 @@ function resetSystemForm() {
 function clearOwnerData() {
   state.devices = []; state.deviceBackend = null; state.taskItems = []; state.taskToday = null; state.systems = [];
   state.systemCategory = ''; state.systemSearch = ''; state.guideEditor = null;
+  state.vantage = null;
   resetTaskForm(); resetSystemForm();
 }
 async function loadTasks() {
@@ -83,7 +85,7 @@ async function deviceChange(path, method, body) {
 }
 function restoreOwnerLocation() {
   const [tab, query = ''] = location.hash.slice(1).split('?');
-  if (['overview','maintenance','systems','inventory','guide','integrations'].includes(tab)) state.tab = tab;
+  if (['overview','maintenance','systems','inventory','homelab','guide','integrations'].includes(tab)) state.tab = tab;
   const room = new URLSearchParams(query).get('room');
   state.room = state.devices.some(device => device.room === room) ? room : '';
 }
@@ -444,7 +446,21 @@ function integrationsPage() {
       : `${escape(detail)} Device controls are paused; nothing switches back to simulation.`;
   const actions = mock ? '<span class="tiny-badge">Local SQLite storage</span>'
     : `<div class="connection-actions"><a class="text-button" href="${escape(url)}" target="_blank" rel="noopener noreferrer">Open Home Assistant <span class="sr-only">(opens in a new tab)</span>${icon('arrow')}</a><button class="text-button" data-action="refresh-devices">Check connection</button></div>`;
-  return `<div class="page-intro"><span class="eyebrow">ROOM TO GROW</span><h2>A home that grows with you.</h2><p>See which backend powers your devices and whether it’s ready.</p></div><section class="card integration-card"><div class="integration-symbol">${icon('plug')}</div><div><span class="status-dot">Active provider · ${status}</span><h2>${mock ? 'Mock devices' : 'Home Assistant'}</h2><p>${description}</p>${actions}</div></section><div class="integration-grid"><article class="card"><span class="eyebrow">DEVICE SETUP</span><h3>${mock ? 'Connect the real house' : 'Manage your mappings'}</h3><p>${mock ? 'Set HA_URL and HA_TOKEN on the server and map your entities in the private device config. Follow the repository’s Home Assistant setup guide.' : 'Only mapped devices and scenes are exposed here. Edit the private device config and restart this app to change the mappings.'}</p></article><article class="card"><span class="eyebrow">SELF-HOSTED BY DESIGN</span><h3>Stay close to home</h3><p>Run locally or reach the homelab over your LAN or Tailscale. Follow the repository’s deployment guide before opening network access.</p></article></div>`;
+  return `<div class="page-intro"><span class="eyebrow">ROOM TO GROW</span><h2>A home that grows with you.</h2><p>See which backend powers your devices and whether it’s ready.</p></div><section class="card integration-card"><div class="integration-symbol">${icon('plug')}</div><div><span class="status-dot">Active provider · ${status}</span><h2>${mock ? 'Mock devices' : 'Home Assistant'}</h2><p>${description}</p>${actions}</div></section><div id="vantage-root"></div><div class="integration-grid"><article class="card"><span class="eyebrow">DEVICE SETUP</span><h3>${mock ? 'Connect the real house' : 'Manage your mappings'}</h3><p>${mock ? 'Set HA_URL and HA_TOKEN on the server and map your entities in the private device config. Follow the repository’s Home Assistant setup guide.' : 'Only mapped devices and scenes are exposed here. Edit the private device config and restart this app to change the mappings.'}</p></article><article class="card"><span class="eyebrow">SELF-HOSTED BY DESIGN</span><h3>Stay close to home</h3><p>Run locally or reach the homelab over your LAN or Tailscale. Follow the repository’s deployment guide before opening network access.</p></article></div>`;
+}
+async function loadVantage(root, result = null) {
+  if (state.role !== 'owner' || state.view !== 'owner' || !root) return;
+  const current = {tab:state.tab, result, pending:true};
+  state.vantage = current;
+  renderVantage(root, current);
+  try {
+    current.result = await api('/vantage/summary');
+  } catch {
+    current.result = null;
+  } finally {
+    current.pending = false;
+    if (state.vantage === current) renderVantage(document.querySelector('#vantage-root'), current);
+  }
 }
 function render(focusTarget) {
   // Full renders replace controls. Match stable data attributes so a keyboard
@@ -457,11 +473,16 @@ function render(focusTarget) {
   }
   const guest = state.view === 'guest';
   if (!guest) history.replaceState({}, '', ownerLocation());
-  const nav = guest ? [['overview','book','Your stay'],['contacts','phone','Useful contacts']] : [['overview','grid','Overview'],['maintenance','tool','House to-dos'],['systems','systems','Systems'],['inventory','inventory','Inventory'],['guide','book','House guide'],['integrations','plug','Connections']];
-  const title = guest ? 'The guest guide' : ({overview:'Home, sweet home',maintenance:'House to-dos',systems:'Appliances & systems',inventory:'Home inventory',guide:'The house guide',integrations:'Connections'}[state.tab]);
+  const nav = guest ? [['overview','book','Your stay'],['contacts','phone','Useful contacts']] : [['overview','grid','Overview'],['maintenance','tool','House to-dos'],['systems','systems','Systems'],['inventory','inventory','Inventory'],['homelab','homelab','Homelab'],['guide','book','House guide'],['integrations','plug','Connections']];
+  const title = guest ? 'The guest guide' : ({overview:'Home, sweet home',maintenance:'House to-dos',systems:'Appliances & systems',inventory:'Home inventory',homelab:'Homelab',guide:'The house guide',integrations:'Connections'}[state.tab]);
   document.title = `${title} · ${state.guide.name}`;
-  document.querySelector('#app').innerHTML = `<aside class="sidebar"><a href="/" class="brand" aria-label="Our house home"><span class="brand-icon">${icon('home')}</span><span>${escape(state.guide.name)}<small>A LITTLE PLACE FOR EVERYTHING</small></span></a><div class="workspace-label">${guest ? 'MAKE YOURSELF AT HOME' : 'YOUR SPACE'}</div><nav aria-label="Main navigation">${nav.map(([tab,name,label]) => `<button data-nav="${tab}" class="nav-item ${state.tab === tab ? 'active' : ''}" ${state.tab === tab ? 'aria-current="page"' : ''}>${icon(name)}${label}${state.tab === tab ? '<span class="nav-dot"></span>' : ''}</button>`).join('')}</nav><div class="sidebar-bottom"><div class="sidebar-note">${icon('leaf')}<p>${escape(state.guide.tagline)}</p></div>${guest ? `<button class="owner-profile" aria-label="Owner space — ${state.role === 'owner' ? 'Back to your dashboard' : 'Sign in'}" data-action="${state.role === 'owner' ? 'owner' : 'login'}"><span class="profile-avatar">${icon('lock')}</span><span><strong>Owner space</strong><small>${state.role === 'owner' ? 'Back to your dashboard' : 'A little more behind the door'}</small></span>${icon('arrow')}</button>` : `<div class="owner-profile"><span class="profile-avatar">H</span><span><strong>Homeowner</strong><small>House owner</small></span><button class="icon-button" data-action="logout" aria-label="Sign out">↪</button></div>`}</div></aside><main><header class="topbar"><div class="breadcrumb">${icon('home')}<span>${escape(state.guide.name)}</span><span class="slash">/</span><strong>${guest ? 'Guest guide' : 'Owner space'}</strong></div><div class="topbar-right"><span class="access-badge">${icon(guest ? 'book' : 'lock')}${guest ? 'Guest view' : 'Owner view'}</span>${!guest ? '<button class="view-button" data-action="guest">Guest view ↗</button>' : state.role === 'owner' ? '<button class="view-button" data-action="owner">Back to owner ↗</button>' : ''}</div></header><div class="page-content"><div class="page-heading"><div><p class="eyebrow">${guest ? 'THE DOOR IS OPEN' : 'IT\'S GOOD TO BE HOME'}</p><h1>${title}<span class="title-dot">.</span></h1></div><span class="date-label">${new Date().toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'})}</span></div>${!guest && state.deviceBackend.provider === 'mock' ? `<div class="demo-banner">${icon('info')} <span><strong>Room to imagine.</strong> You're trying mock devices. Nothing here controls the real house.</span><span class="demo-pill">DEMO HOME</span></div>` : ''}${guest ? guidePage(true) : state.tab === 'overview' ? overview() : state.tab === 'maintenance' ? maintenancePage() : state.tab === 'systems' ? systemsPage() : state.tab === 'inventory' ? '<div id="inventory-root"></div>' : state.tab === 'guide' ? guidePage(false) : integrationsPage()}<footer><span>${icon('home')} A little home for everything about the house.</span><span>Made for everyday living.</span></footer></div></main>`;
+  document.querySelector('#app').innerHTML = `<aside class="sidebar"><a href="/" class="brand" aria-label="Our house home"><span class="brand-icon">${icon('home')}</span><span>${escape(state.guide.name)}<small>A LITTLE PLACE FOR EVERYTHING</small></span></a><div class="workspace-label">${guest ? 'MAKE YOURSELF AT HOME' : 'YOUR SPACE'}</div><nav aria-label="Main navigation">${nav.map(([tab,name,label]) => `<button data-nav="${tab}" class="nav-item ${state.tab === tab ? 'active' : ''}" ${state.tab === tab ? 'aria-current="page"' : ''}>${icon(name)}${label}${state.tab === tab ? '<span class="nav-dot"></span>' : ''}</button>`).join('')}</nav><div class="sidebar-bottom"><div class="sidebar-note">${icon('leaf')}<p>${escape(state.guide.tagline)}</p></div>${guest ? `<button class="owner-profile" aria-label="Owner space — ${state.role === 'owner' ? 'Back to your dashboard' : 'Sign in'}" data-action="${state.role === 'owner' ? 'owner' : 'login'}"><span class="profile-avatar">${icon('lock')}</span><span><strong>Owner space</strong><small>${state.role === 'owner' ? 'Back to your dashboard' : 'A little more behind the door'}</small></span>${icon('arrow')}</button>` : `<div class="owner-profile"><span class="profile-avatar">H</span><span><strong>Homeowner</strong><small>House owner</small></span><button class="icon-button" data-action="logout" aria-label="Sign out">↪</button></div>`}</div></aside><main><header class="topbar"><div class="breadcrumb">${icon('home')}<span>${escape(state.guide.name)}</span><span class="slash">/</span><strong>${guest ? 'Guest guide' : 'Owner space'}</strong></div><div class="topbar-right"><span class="access-badge">${icon(guest ? 'book' : 'lock')}${guest ? 'Guest view' : 'Owner view'}</span>${!guest ? '<button class="view-button" data-action="guest">Guest view ↗</button>' : state.role === 'owner' ? '<button class="view-button" data-action="owner">Back to owner ↗</button>' : ''}</div></header><div class="page-content"><div class="page-heading"><div><p class="eyebrow">${guest ? 'THE DOOR IS OPEN' : 'IT\'S GOOD TO BE HOME'}</p><h1>${title}<span class="title-dot">.</span></h1></div><span class="date-label">${new Date().toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'})}</span></div>${!guest && state.deviceBackend.provider === 'mock' ? `<div class="demo-banner">${icon('info')} <span><strong>Room to imagine.</strong> You're trying mock devices. Nothing here controls the real house.</span><span class="demo-pill">DEMO HOME</span></div>` : ''}${guest ? guidePage(true) : state.tab === 'overview' ? overview() : state.tab === 'maintenance' ? maintenancePage() : state.tab === 'systems' ? systemsPage() : state.tab === 'inventory' ? '<div id="inventory-root"></div>' : state.tab === 'homelab' ? '<div id="vantage-root"></div>' : state.tab === 'guide' ? guidePage(false) : integrationsPage()}<footer><span>${icon('home')} A little home for everything about the house.</span><span>Made for everyday living.</span></footer></div></main>`;
   if (!guest && state.tab === 'inventory') mountInventory(document.querySelector('#inventory-root'));
+  const vantageRoot = document.querySelector('#vantage-root');
+  if (!guest && vantageRoot) {
+    if (state.vantage?.tab === state.tab) renderVantage(vantageRoot, state.vantage);
+    else loadVantage(vantageRoot);
+  } else state.vantage = null;
   const heading = document.querySelector('main h1');
   heading.id = 'main-heading';
   heading.tabIndex = -1;
@@ -590,6 +611,9 @@ document.addEventListener('click', async event => {
     if (state.deviceBackend.health === 'unreachable') toast('Home Assistant is unavailable.',true);
     else toast('Home Assistant is connected.');
   });
+  if (button.dataset.action === 'refresh-vantage' && !state.vantage?.pending) {
+    await loadVantage(document.querySelector('#vantage-root'), state.vantage?.result);
+  }
   if (button.dataset.power) await runChange(async () => {
     const device = state.devices.find(item => item.id === button.dataset.power);
     const response = await deviceChange(`/devices/${device.id}`,'PATCH',{on:!device.on});

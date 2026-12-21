@@ -206,6 +206,16 @@ Unlike the guest guide, the device list is read at startup. Save the file, stop 
 
 In **Owner space → Connections**, check the active backend, recheck its connection, or open Home Assistant. An unavailable Home Assistant pauses live controls without falling back to mock data. If only a mapped device is missing or unavailable, its card has no controls. Guest sessions cannot read backend details or control devices. To go back to independent mock devices, remove either HA environment variable and restart.
 
+## Connect Homelab Vantage
+
+The owner-only **Homelab** tab shows Raspberry Pi system stats, hosted services, Docker containers, Tailscale peers and Serve routes, backups, and alerts from [Homelab Vantage](https://github.com/Gaskin-Robbins/homelab-vantage). **Connections** shows its availability. Open either tab to read the latest snapshot and use **Refresh** on the Homelab tab to check again.
+
+- Set `VANTAGE_URL` to an HTTP(S) base URL the homepage server or Docker container can reach, for example `http://vantage-backend.example.com:8095`. Do not include `/api/summary` in the URL.
+- Optionally set `VANTAGE_PUBLIC_URL` to the address the owner's browser can reach, for example `https://vantage.example.com`. **Open Homelab Vantage** falls back to `VANTAGE_URL` if this setting is omitted.
+- In Compose, put actual addresses in your ignored local `.env` and re-create the container. On native installs, export the variables or set them in your service manager before restarting. Keep private addresses out of Git and keep Vantage on a trusted private network.
+
+Leave `VANTAGE_URL` unset to keep the integration disconnected. Flask makes read-only requests to `GET /api/summary` and, if needed, `GET /api/alerts`; it does not need or send a Vantage token. A slow or unavailable endpoint does not block the rest of the owner workspace. Guests cannot see the tab or access its data.
+
 ### Development and checks
 
 After the first startup installs dependencies:

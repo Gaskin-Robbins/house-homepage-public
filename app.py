@@ -29,6 +29,7 @@ from devices import DeviceAdapter, DeviceBackendError, HomeAssistantAdapter, Moc
 from inventory import init_inventory_db, register_inventory_routes
 from systems import init_systems_db, register_systems_routes
 from todos import calendar_text, parse_due_date, roll_due_date, valid_recurrence
+from vantage import register_vantage_routes
 
 ROOT = Path(__file__).parent
 DEFAULT_PORT = 8765
@@ -255,6 +256,8 @@ def create_app(config=None):
         DEVICE_CONFIG=config_path("devices.json"),
         HA_URL=os.environ.get("HA_URL", ""),
         HA_TOKEN=os.environ.get("HA_TOKEN", ""),
+        VANTAGE_URL=os.environ.get("VANTAGE_URL", ""),
+        VANTAGE_PUBLIC_URL=os.environ.get("VANTAGE_PUBLIC_URL", ""),
         DEMO_MODE=os.environ.get("DEMO_MODE", "true").lower() == "true",
         OWNER_PASSWORD=os.environ.get("OWNER_PASSWORD", ""),
         SECRET_KEY=os.environ.get("SESSION_SECRET", ""),
@@ -364,6 +367,7 @@ def create_app(config=None):
 
     register_systems_routes(app, database, owner_only)
     register_inventory_routes(app, database, owner_only, house_today)
+    register_vantage_routes(app, owner_only)
 
     @app.before_request
     def protect_changes():
