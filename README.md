@@ -316,6 +316,18 @@ The optional **Plant care** card on the owner dashboard shows up to 10 open Hort
 
 Flask reads `GET /api/tasks/fetch` and caches the result for 30 seconds. HortusFox requires the key in the server-to-server query string; avoid logging those query strings on the HortusFox server or proxy. The homepage never sends the key to browsers or offers controls to change or complete tasks. Review task titles and descriptions before enabling guest sharing; they are visible as care notes. The guest section uses the existing `/api/guide` response, so the guest proxy allowlist needs no changes. Do not expose the owner-only `/api/hortusfox/status` through the guest proxy. Restart the app or recreate the Compose container after changing settings.
 
+## Connect Baby Buddy
+
+The optional **Baby Buddy** section on the owner dashboard shows the three most recent feedings, sleep entries, and diaper changes, plus up to 20 active timers. **Connections** shows its status. The summary and links are owner-only and are never included in the guest guide.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `BABYBUDDY_URL` | Server-reachable base URL, e.g. `https://babybuddy-backend.example.com`, without the trailing `/api/`. |
+| `BABYBUDDY_API_KEY` | Optional Baby Buddy API token. Use an account with only the permissions needed to view children, feedings, sleep, changes, and timers. |
+| `BABYBUDDY_PUBLIC_URL` | Browser-reachable address for **Open Baby Buddy**, e.g. `https://babybuddy.example.com`. Defaults to `BABYBUDDY_URL`. |
+
+Set these in the ignored local `.env` and re-create the Compose container, or export them before restarting a native install. Keep actual addresses, tokens, and child data out of Git. The server makes read-only requests to Baby Buddy with `Authorization: Token <key>` and caches the result in memory for 30 seconds. Without a key or when the service is unavailable, the dashboard and Connections still offer an **Open Baby Buddy** link. Leave both URLs unset to hide the integration.
+
 ## Add owner service links
 
 The owner dashboard's **Homelab → Services** section links to apps the owner's browser can reach. Configure any of these optional variables:
