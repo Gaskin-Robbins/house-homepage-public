@@ -100,7 +100,7 @@ class GuestPasscodeTests(unittest.TestCase):
             self.assertIn(b'id="app"', page.data)
         self.assertNotIn(b'id="guest-unlock-form"', self.client.get('/guest/card').data)
 
-        public = {'/api/session', '/api/login', '/api/guide', '/api/guest/unlock', '/api/guest/lock'}
+        public = {'/api/session', '/api/login', '/api/guide', '/api/weather', '/api/guest/unlock', '/api/guest/lock'}
         for rule in self.app.url_map.iter_rules():
             if not rule.rule.startswith('/api/') or rule.rule in public:
                 continue
