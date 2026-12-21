@@ -118,6 +118,21 @@ Point `house.home.arpa` at the host's LAN IP in local DNS (or in each client's h
 
 For non-Docker deployment, set `DEMO_MODE=false`, `OWNER_PASSWORD`, `SESSION_SECRET`, and optionally `CONFIG_DIR`, `PORT` (default 8765), and `DATA_DIR`, then run `./start.sh` under your service manager. Keep the default loopback `HOST` and use the same HTTPS proxy/Serve approach above. The shell runner does **not** read `.env`; export those variables first. Network mode fails closed if credentials are missing. Device backend selection is independent of demo mode. Network access and homelab/Tailscale routing need verification on the actual host after the move.
 
+### Optional guest passcode and guest-only listener
+
+Set `GUEST_PASSCODE` in your private Compose `.env` (single-quote it if it contains a dollar sign), then re-create the container with `docker compose up -d`. For native installs, set it in the service environment and restart. Unset or empty leaves the guide open. Choose a passcode distinct from the owner password, share it privately, and keep it out of guide content, QR URLs, and Git.
+
+With a passcode set, the guest guide at `/` and `/guest`, its `/api/guide` data, and the printable `/guest/card` require a guest unlock or an existing owner session. A guest unlock lasts up to 12 hours and only grants access to the guide and card. **Lock guest guide** clears the browser’s guest cookie; changing the passcode and restarting invalidates all previously issued guest cookies. An owner already signed in on the same hostname can open the guide without entering the guest passcode. The owner and guest attempt limits are independent (10 attempts each per minute per process).
+
+For a separate guest-only LAN listener or Cloudflare Tunnel hostname, use HTTPS with `COOKIE_SECURE=true`. Route the public hostname through a guest-only reverse proxy, not directly to the app. Allow only:
+
+| Method | Paths |
+| --- | --- |
+| GET, HEAD | `/`, `/guest`, `/guest/card`, `/api/guide`, `/api/session`, `/healthz`, `/static/*` |
+| POST | `/api/guest/unlock`, `/api/guest/lock` |
+
+`GET /api/session` lets the guide initialize; it is not a login endpoint. Deny everything else (including `/owner`, `/api/login`, `/api/logout`, and all owner and Shortcuts APIs) with 403. Keep owner sign-in on the private Tailscale HTTPS hostname. Do not cache guest pages or API responses at the proxy or tunnel. Before sharing the URL, verify the passcode prompt, then confirm the guide works and owner routes are blocked on the guest hostname.
+
 ### Backups and operations
 
 **Upgrade:** Back up first. From the checkout, run `git pull && docker compose up --build -d`. Compose names the volume `<project>_house-data`, using the checkout directory name by default. Renaming the directory without setting `COMPOSE_PROJECT_NAME` attaches a new empty volume. If you move or rename an existing checkout on the same host, set `COMPOSE_PROJECT_NAME` in `.env` to the existing project's name before starting it. `docker compose down` keeps the volume; `docker compose down -v` deletes it.
@@ -177,7 +192,7 @@ active_config_dir=./config
 
 For a non-Docker deployment, stop the service before backing up the data directory, deployment environment secrets, and your custom configuration files.
 
-Changing the session secret invalidates all owner sessions. Sessions expire after 12 hours. `/healthz` is available for local monitoring. Login attempts are globally limited to 10 per minute per process, so this small single-owner app should run as one process; a burst of incorrect guest attempts can temporarily delay owner sign-in. Owner passwords are hashed in process memory. Cookies are signed, HTTP-only, SameSite Strict; all writes require a session-bound CSRF token. Guest preview does not sign out the owner. Sign-out clears the current browser's cookie; it is not server-side revocation of a copied/stolen cookie. If a cookie is compromised, rotate `SESSION_SECRET` and restart the service.
+Changing the session secret invalidates all owner and guest sessions. Sessions expire after 12 hours. `/healthz` is available for local monitoring. Owner login attempts are globally limited to 10 per minute per process, so this small single-owner app should run as one process; a burst of incorrect owner passwords can temporarily delay sign-in. Owner passwords are hashed in process memory. Cookies are signed, HTTP-only, and SameSite Strict; owner browser writes require a session-bound CSRF token. Guest preview does not sign out the owner. Sign-out clears the current browser's cookie; it is not server-side revocation of a copied/stolen cookie. If a cookie is compromised, rotate `SESSION_SECRET` and restart the service.
 
 ## Customize the mock devices
 

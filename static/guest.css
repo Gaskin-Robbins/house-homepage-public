@@ -23,6 +23,18 @@
 .guest-guide .contact-fallback{display:block;font-size:13px;color:var(--text);margin-top:6px}
 .guest-guide .arrival-note{margin-top:16px;padding-top:16px;border-top:1px solid var(--border);font-size:14px;line-height:1.7}
 .guest-guide .contact-address{font-style:normal;white-space:pre-line;overflow-wrap:anywhere;margin-top:16px;font-size:14px;line-height:1.7}
+.guest-unlock{min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:24px 16px}
+.guest-unlock-card{width:min(100%,420px);padding:clamp(22px,6vw,40px);border-radius:18px}
+.guest-unlock-card img{display:block;margin-bottom:18px}
+.guest-unlock-card .eyebrow{font-size:11px;color:#58694f}
+.guest-unlock-card h1{margin:7px 0 9px;color:#3e533a;font:normal clamp(28px,7.5vw,36px)/1.15 Georgia,serif}
+.guest-unlock-card .muted{font-size:15px}
+.guest-unlock-card form{margin-top:24px}
+.guest-unlock-card label{display:block;margin-bottom:7px;font-weight:600}
+.guest-unlock-card input{width:100%;min-height:46px;border:1px solid #89947e;border-radius:8px;background:var(--surface);color:var(--text);padding:10px 12px;font-size:16px}
+.guest-unlock-card .primary{width:100%;min-height:46px;margin-top:14px;font-size:14px}
+#guest-unlock-error:not(:empty){margin-top:8px;color:#9c3030}
+.guest-guide [data-action="lock-guide"]{min-height:44px;margin-inline-start:12px;font-size:13px}
 @media(max-width:700px){
   .guest-guide .hero{min-height:200px}
   .guest-guide .hero p{font-size:13px;max-width:none}
