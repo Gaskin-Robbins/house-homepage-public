@@ -24,7 +24,7 @@ class GuestInviteTests(unittest.TestCase):
         guide_file = Path(directory.name) / 'house.json'
         guide_file.write_text(json.dumps(guide))
         self.config = dict(TESTING=True, DATA_DIR=directory.name, DEMO_MODE=True, OWNER_PASSWORD='',
-                           GUEST_ACCESS_MODE='invite', GUEST_PASSCODE='', SESSION_COOKIE_SECURE=True,
+                           GUEST_ACCESS_MODE='invite', GUEST_PASSCODE='', GUEST_PUBLIC_URL='', SESSION_COOKIE_SECURE=True,
                            HOUSE_CONFIG=guide_file)
         self.app = create_app(self.config)
         self.owner = self.app.test_client()
@@ -105,6 +105,21 @@ class GuestInviteTests(unittest.TestCase):
             for method, path in operations:
                 self.assertEqual(self.guest.open(path, method=method, json={}).status_code, 401)
             self.assertEqual(self.guest.get('/api/devices').status_code, 401)
+
+    def test_configured_public_url_overrides_guide_and_proxy_request_origin(self):
+        proxy_app = create_app({**self.config, 'GUEST_PUBLIC_URL': 'https://stay.example.org/guest'})
+        client = proxy_app.test_client()
+        client.set_cookie(proxy_app.config['SESSION_COOKIE_NAME'],
+                          self.owner.get_cookie(proxy_app.config['SESSION_COOKIE_NAME']).value,
+                          domain='owner.example.com')
+        response = client.post(INVITES, base_url='http://owner.example.com', json={'label': 'Proxy guests'},
+                               headers={**self.headers, 'X-Forwarded-Proto': 'https'})
+        self.assertEqual(response.status_code, 201)
+        invite_url = urlsplit(response.json['invite_url'])
+        self.assertEqual((invite_url.scheme, invite_url.netloc, invite_url.path),
+                         ('https', 'stay.example.org', '/guest'))
+        with self.assertRaisesRegex(RuntimeError, 'GUEST_PUBLIC_URL'):
+            create_app({**self.config, 'GUEST_PUBLIC_URL': '/guest'})
 
     def test_invite_mode_gates_without_legacy_code_but_owner_and_public_assets_work(self):
         self.assert_locked()

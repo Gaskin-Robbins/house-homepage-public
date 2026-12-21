@@ -267,6 +267,7 @@ def create_app(config=None):
         OWNER_PASSWORD=os.environ.get("OWNER_PASSWORD", ""),
         GUEST_ACCESS_MODE=os.environ.get("GUEST_ACCESS_MODE", ""),
         GUEST_PASSCODE=os.environ.get("GUEST_PASSCODE", ""),
+        GUEST_PUBLIC_URL=os.environ.get("GUEST_PUBLIC_URL", ""),
         SECRET_KEY=os.environ.get("SESSION_SECRET", ""),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Strict",
@@ -276,6 +277,9 @@ def create_app(config=None):
     )
     if config:
         app.config.update(config)
+    guest_public_url = app.config["GUEST_PUBLIC_URL"]
+    if guest_public_url and not valid_guest_url(guest_public_url):
+        raise RuntimeError("GUEST_PUBLIC_URL must be an absolute HTTP or HTTPS URL without credentials.")
     private = os.environ.get("CONFIG_DIR")
     checkout = Path(os.environ.get("CHECKOUT_CONFIG_DIR") or ROOT / "config")
     selected_guide = Path(app.config["HOUSE_CONFIG"])
@@ -535,6 +539,8 @@ def create_app(config=None):
             raise ValueError(message) from None
 
     def invite_guest_url():
+        if guest_public_url:
+            return guest_public_url
         try:
             configured = read_guide().get("guest_url")
         except ValueError:
