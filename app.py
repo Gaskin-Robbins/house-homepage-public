@@ -20,12 +20,13 @@ from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import segno
-from flask import Flask, Response, jsonify, render_template, request, send_from_directory, session
+from flask import Flask, Response, g, jsonify, render_template, request, send_from_directory, session
 from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.urls import iri_to_uri
 
+from cf_access import CloudflareAccess
 from devices import DeviceAdapter, DeviceBackendError, HomeAssistantAdapter, MockDevices, load_device_inventory
 from guest_invites import active_invite, code_hash, init_guest_invites_db, redeem_invite, register_guest_invites_routes
 from inventory import init_inventory_db, register_inventory_routes
@@ -265,6 +266,9 @@ def create_app(config=None):
         VANTAGE_PUBLIC_URL=os.environ.get("VANTAGE_PUBLIC_URL", ""),
         DEMO_MODE=os.environ.get("DEMO_MODE", "true").lower() == "true",
         OWNER_PASSWORD=os.environ.get("OWNER_PASSWORD", ""),
+        CF_ACCESS_TEAM_DOMAIN=os.environ.get("CF_ACCESS_TEAM_DOMAIN", ""),
+        CF_ACCESS_AUD=os.environ.get("CF_ACCESS_AUD", ""),
+        CF_ACCESS_OWNER_EMAILS=os.environ.get("CF_ACCESS_OWNER_EMAILS", ""),
         GUEST_ACCESS_MODE=os.environ.get("GUEST_ACCESS_MODE", ""),
         GUEST_PASSCODE=os.environ.get("GUEST_PASSCODE", ""),
         GUEST_PUBLIC_URL=os.environ.get("GUEST_PUBLIC_URL", ""),
@@ -288,9 +292,16 @@ def create_app(config=None):
     else:
         guide_target = (Path(private).expanduser() if private else checkout) / "house.json"
     guide_lock = threading.Lock()
+    access = CloudflareAccess(app.config["CF_ACCESS_TEAM_DOMAIN"], app.config["CF_ACCESS_AUD"],
+                              app.config["CF_ACCESS_OWNER_EMAILS"])
+    app.extensions["cf_access"] = access
+    owner_password = app.config["OWNER_PASSWORD"]
     if not app.config["DEMO_MODE"]:
-        if len(app.config["OWNER_PASSWORD"]) < 12 or len(app.config["SECRET_KEY"]) < 32:
-            raise RuntimeError("Non-demo mode requires OWNER_PASSWORD (12+ characters) and SESSION_SECRET (32+ characters).")
+        if len(app.config["SECRET_KEY"]) < 32 or (owner_password and len(owner_password) < 12) or (
+            not owner_password and not access.enabled
+        ):
+            raise RuntimeError("Non-demo mode requires SESSION_SECRET (32+ characters) and either "
+                               "OWNER_PASSWORD (12+ characters) or complete Cloudflare Access configuration.")
     data_dir = Path(app.config["DATA_DIR"])
     data_dir.mkdir(parents=True, exist_ok=True)
     if not app.config["SECRET_KEY"]:
@@ -302,8 +313,9 @@ def create_app(config=None):
             except FileExistsError:
                 pass
         app.config["SECRET_KEY"] = keyfile.read_text().strip()
-    uses_demo_password = not app.config["OWNER_PASSWORD"]
-    password_hash = generate_password_hash(app.config["OWNER_PASSWORD"] or "welcome-home")
+    uses_demo_password = app.config["DEMO_MODE"] and not owner_password and not access.enabled
+    password = "welcome-home" if uses_demo_password else owner_password
+    password_hash = generate_password_hash(password) if password else None
     guest_mode = app.config["GUEST_ACCESS_MODE"].strip().lower()
     if guest_mode not in {"", "invite"}:
         raise RuntimeError("GUEST_ACCESS_MODE must be empty or 'invite'.")
@@ -393,7 +405,7 @@ def create_app(config=None):
             return True
 
     def guest_access():
-        if not guest_gate or session.get("role") == "owner":
+        if not guest_gate or owner_auth_method():
             return True
         cookie = request.cookies.get(GUEST_COOKIE, "")
         if invite_signer is not None:
@@ -412,12 +424,26 @@ def create_app(config=None):
     def owner_required():
         return jsonify(error="Owner sign-in required."), 401
 
+    def owner_auth_method():
+        if g.get("owner_email"):
+            return "cloudflare_access"
+        if password_hash is not None and session.get("role") == "owner":
+            return "password"
+        return None
+
+    def csrf_token():
+        token = session.get("csrf", "")
+        if token and g.get("owner_email"):
+            # Bind the browser's CSRF token to the verified identity without storing it in the session.
+            return hmac.digest(token.encode("ascii"), g.owner_email.encode("utf-8"), "sha256").hex()
+        return token
+
     def owner_only(func):
         owner_endpoints.add(func.__name__)
 
         @wraps(func)
         def wrapped(*args, **kwargs):
-            if session.get("role") != "owner":
+            if not owner_auth_method():
                 return owner_required()
             return func(*args, **kwargs)
         return wrapped
@@ -436,16 +462,21 @@ def create_app(config=None):
             if not request.is_json:
                 return jsonify(error="Expected a JSON request."), 415
             return
+        if request.endpoint not in {"static", "health", None}:
+            assertion = request.headers.get("Cf-Access-Jwt-Assertion")
+            if assertion is None:
+                assertion = request.cookies.get("CF_Authorization")
+            g.owner_email = access.owner_email(assertion)
         requires_owner = request.blueprint == "inventory" or (
             guest_gate and request.endpoint in owner_endpoints | {"logout"}
         ) or (
             request.endpoint in owner_endpoints and request.path.startswith("/api/guest/invites")
         )
-        if requires_owner and session.get("role") != "owner":
+        if requires_owner and not owner_auth_method():
             return owner_required()
         if request.method in {"POST", "PATCH", "DELETE", "PUT"}:
             token = request.headers.get("X-CSRF-Token", "")
-            if not token or not hmac.compare_digest(token, session.get("csrf", "")):
+            if not token or not hmac.compare_digest(token.encode("utf-8"), csrf_token().encode("ascii")):
                 return jsonify(error="Session expired. Refresh the page and try again."), 403
             if request.endpoint not in {"inventory.upload_attachment", "revoke_guest_invite",
                                         "delete_guest_invite"} and not request.is_json:
@@ -473,11 +504,17 @@ def create_app(config=None):
         if "csrf" not in session:
             session["csrf"] = secrets.token_urlsafe(32)
         guest_status = {"guest_gate": True} if guest_gate else {}
-        return jsonify(role=session.get("role", "guest"), csrf=session["csrf"], demo=app.config["DEMO_MODE"],
-                       demo_password=uses_demo_password, **guest_status)
+        method = owner_auth_method()
+        return jsonify(role="owner" if method else "guest", auth_method=method, owner_email=g.get("owner_email"),
+                       csrf=csrf_token(), demo=app.config["DEMO_MODE"], demo_password=uses_demo_password,
+                       password_login=password_hash is not None, **guest_status)
 
     @app.post("/api/login")
     def login():
+        if password_hash is None:
+            return jsonify(error="Owner password sign-in is disabled."), 401
+        if g.get("owner_email"):
+            return jsonify(role="owner", auth_method="cloudflare_access", owner_email=g.owner_email, csrf=csrf_token())
         body = request.get_json()
         if not isinstance(body, dict) or not isinstance(body.get("password"), str):
             return jsonify(error="Enter your owner password."), 400
@@ -488,7 +525,7 @@ def create_app(config=None):
         session.clear()
         session.update(role="owner", csrf=secrets.token_urlsafe(32))
         session.permanent = True
-        return jsonify(role="owner", csrf=session["csrf"])
+        return jsonify(role="owner", auth_method="password", owner_email=None, csrf=csrf_token())
 
     @app.post("/api/logout")
     def logout():
@@ -866,7 +903,12 @@ if __name__ == "__main__":
     port = resolve_port()
     print(f"House homepage -> http://{host}:{port}", flush=True)
     if app.config["DEMO_MODE"]:
-        login_hint = "Use your configured owner password." if app.config["OWNER_PASSWORD"] else "Owner password is welcome-home."
+        if app.config["OWNER_PASSWORD"]:
+            login_hint = "Use your configured owner password."
+        elif app.extensions["cf_access"].enabled:
+            login_hint = "Owner sign-in uses Cloudflare Access."
+        else:
+            login_hint = "Owner password is welcome-home."
         print(f"Local demo: {login_hint} Devices are simulated.", flush=True)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     serve(app, host=host, port=port, threads=4)
