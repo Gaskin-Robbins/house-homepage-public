@@ -1,6 +1,7 @@
 """Owner-only recent activity from Baby Buddy."""
 import json
 from datetime import datetime
+from math import isfinite
 from urllib.request import Request, build_opener
 
 from flask import jsonify, request
@@ -28,6 +29,14 @@ def read_list(opener, base, key, endpoint, limit):
 
 def short_text(value):
     return value.strip()[:100] if isinstance(value, str) else ""
+
+
+def feeding_amount(value):
+    if type(value) is int:
+        return str(value)
+    if type(value) is float and isfinite(value):
+        return str(value).removesuffix(".0")
+    return short_text(value)
 
 
 def timestamp(value):
@@ -62,7 +71,7 @@ def fetch_summary(base, key):
 
     return {
         "feedings": [{**entry(row, "end"), "type": short_text(row.get("type")),
-                      "method": short_text(row.get("method")), "amount": short_text(row.get("amount"))}
+                      "method": short_text(row.get("method")), "amount": feeding_amount(row.get("amount"))}
                      for row in rows("feedings")],
         "sleep": [{**entry(row, "end"), "nap": row.get("nap") is True,
                    "minutes": sleep_minutes(row)}

@@ -6,6 +6,7 @@ from unittest.mock import patch
 from urllib.error import URLError
 
 from app import create_app
+from babybuddy import feeding_amount
 from vantage import NoRedirects
 
 PATH = "/api/babybuddy/status"
@@ -85,7 +86,8 @@ class BabyBuddyTests(unittest.TestCase):
         timer = {"child": None, "start": STAMP, "name": " Example timer ", "user": 123}
         self.upstream.side_effect = [
             io.BytesIO(json.dumps({"results": rows, "next": "https://unused.example.com/"}).encode())
-            for rows in ([child], [feeding] * 4, [sleep], [change], [timer])
+            for rows in ([child], [feeding, {**feeding, "amount": 120.0}, {**feeding, "amount": 90.5}, feeding],
+                         [sleep], [change], [timer])
         ]
         with patch("monitoring.monotonic", return_value=100):
             response = self.client.get(PATH)
@@ -93,7 +95,8 @@ class BabyBuddyTests(unittest.TestCase):
 
         entry = {"child": "Example", "time": STAMP}
         self.assertEqual(response.json, {"status": "connected", "public_url": PUBLIC, "summary": {
-            "feedings": [{**entry, "type": "Formula", "method": "Bottle", "amount": "120 mL"}] * 3,
+            "feedings": [{**entry, "type": "Formula", "method": "Bottle", "amount": amount}
+                         for amount in ("120 mL", "120", "90.5")],
             "sleep": [{**entry, "nap": True, "minutes": 75}],
             "changes": [{**entry, "wet": True, "solid": False}],
             "timers": [{"child": "", "time": STAMP, "name": "Example timer"}],
@@ -111,6 +114,11 @@ class BabyBuddyTests(unittest.TestCase):
         with patch("monitoring.monotonic", return_value=130):
             self.assertEqual(self.client.get(PATH).json, {"status": "unreachable", "public_url": PUBLIC})
         self.assertEqual(self.upstream.call_count, 6)
+
+    def test_feeding_amount_handles_integers_and_missing_values(self):
+        for amount, expected in ((120, "120"), (None, ""), (True, "")):
+            with self.subTest(amount=amount):
+                self.assertEqual(feeding_amount(amount), expected)
 
     def test_bad_response_retains_link_and_is_cached(self):
         self.login()
