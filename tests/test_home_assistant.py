@@ -77,6 +77,34 @@ class HomeAssistantTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         self.csrf = result.json['csrf']
 
+    def test_shortcuts_use_mapped_home_assistant_devices_and_scenes(self):
+        self.app.config['API_TOKEN'] = 'fictional-shortcuts-token'
+        headers = {'Authorization': 'Bearer fictional-shortcuts-token'}
+        status = self.client.get('/api/shortcuts/status', headers=headers)
+        self.assertEqual(status.status_code, 200)
+        self.assertIn({'name': 'Study', 'lights': ['lamp']}, status.json['rooms'])
+        self.assertEqual(status.json['scenes'], ['away'])
+        self.assertNotIn('entity_id', status.get_data(as_text=True))
+        self.open.assert_not_called()
+        for path, body in (
+            ('rooms/Study/lights', {'action': 'on', 'brightness': 40}),
+            ('devices/thermostat', {'action': 'on', 'target': 21.5}),
+            ('scenes/away', {}),
+        ):
+            with self.subTest(path=path):
+                result = self.client.post(f'/api/shortcuts/{path}', json=body, headers=headers)
+                self.assertEqual(result.status_code, 200, result.json)
+        self.assertEqual(self.calls, [
+            ('services/light/turn_on', {'entity_id': 'light.reading', 'brightness_pct': 40}),
+            ('services/climate/turn_on', {'entity_id': 'climate.study'}),
+            ('services/climate/set_temperature', {'entity_id': 'climate.study', 'temperature': 21.5}),
+            ('services/scene/turn_on', {'entity_id': 'scene.example_away'}),
+        ])
+        unavailable = self.client.post('/api/shortcuts/rooms/Hall/lights', json={'action': 'on'}, headers=headers)
+        self.assertEqual(unavailable.status_code, 503)
+        self.assertEqual(unavailable.json['code'], 'device_backend_error')
+        self.assertEqual(len(self.calls), 4)
+
     def test_owner_only_snapshot_normalizes_mapped_states_without_exposing_token(self):
         self.assertIsInstance(self.app.extensions['devices'], HomeAssistantAdapter)
         self.assertEqual(self.client.get('/api/devices').status_code, 401)

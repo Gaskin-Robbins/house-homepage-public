@@ -1,0 +1,19 @@
+.shortcuts-card{min-width:0;margin-bottom:16px;padding:22px 26px}
+.shortcuts-card header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.shortcuts-card header .tiny-badge{text-transform:none}
+.shortcuts-card ol{margin:12px 0;padding-inline-start:22px;line-height:1.6}
+.shortcuts-card li+li{margin-top:6px}
+.shortcut-groups{display:grid;gap:8px;margin:14px 0}
+.shortcut-group{border:1px solid var(--border);border-radius:10px;padding:10px 14px}
+.shortcut-group summary{cursor:pointer;font-weight:600}
+.shortcut-group summary:focus-visible{outline:3px solid #a4b28d;outline-offset:4px}
+.shortcut-group summary .tiny-badge{margin-inline-start:6px}
+.shortcut-group>p{margin-top:8px}
+.shortcut-example{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+.shortcut-example h4{margin:0 0 6px;font-size:13px}
+.shortcut-field{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;background:var(--bg);border-radius:8px}
+.shortcut-field+.shortcut-field{margin-top:5px}
+.shortcut-field small{color:var(--text-muted)}
+.shortcut-field code{font-size:12px;overflow-wrap:anywhere}
+.shortcut-field button{flex-shrink:0}
+@media(max-width:420px){.shortcuts-card{padding:16px}.shortcut-group{padding:8px 10px}}

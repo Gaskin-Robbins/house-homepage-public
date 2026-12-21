@@ -27,6 +27,7 @@ from werkzeug.urls import iri_to_uri
 
 from devices import DeviceAdapter, DeviceBackendError, HomeAssistantAdapter, MockDevices, load_device_inventory
 from inventory import init_inventory_db, register_inventory_routes
+from shortcuts import authorize_shortcuts, create_shortcuts_blueprint, shortcuts_catalog
 from systems import init_systems_db, register_systems_routes
 from todos import calendar_text, parse_due_date, roll_due_date, valid_recurrence
 from vantage import register_vantage_routes
@@ -256,6 +257,7 @@ def create_app(config=None):
         DEVICE_CONFIG=config_path("devices.json"),
         HA_URL=os.environ.get("HA_URL", ""),
         HA_TOKEN=os.environ.get("HA_TOKEN", ""),
+        API_TOKEN=os.environ.get("API_TOKEN", ""),
         VANTAGE_URL=os.environ.get("VANTAGE_URL", ""),
         VANTAGE_PUBLIC_URL=os.environ.get("VANTAGE_PUBLIC_URL", ""),
         DEMO_MODE=os.environ.get("DEMO_MODE", "true").lower() == "true",
@@ -368,9 +370,12 @@ def create_app(config=None):
     register_systems_routes(app, database, owner_only)
     register_inventory_routes(app, database, owner_only, house_today)
     register_vantage_routes(app, owner_only)
+    app.register_blueprint(create_shortcuts_blueprint(adapter))
 
     @app.before_request
     def protect_changes():
+        if request.blueprint == "shortcuts":
+            return authorize_shortcuts(app.config["API_TOKEN"])
         if request.blueprint == "inventory" and session.get("role") != "owner":
             return owner_required()
         if request.method in {"POST", "PATCH", "DELETE", "PUT"}:
@@ -580,7 +585,9 @@ def create_app(config=None):
     @app.get("/api/devices")
     @owner_only
     def devices():
-        return jsonify(adapter.snapshot())
+        return jsonify(**adapter.snapshot(), shortcuts={
+            "configured": bool(app.config["API_TOKEN"]), **shortcuts_catalog(adapter),
+        })
 
     @app.patch("/api/devices/<device_id>")
     @owner_only

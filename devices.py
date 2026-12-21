@@ -73,8 +73,13 @@ def load_device_inventory(path, *, demo_defaults=False):
     return list(devices.values())
 
 
+def automation_devices(inventory):
+    return [{key: device[key] for key in ("id", "name", "room", "kind")} for device in inventory]
+
+
 class DeviceAdapter(Protocol):
     def snapshot(self) -> dict: ...
+    def automation_catalog(self) -> dict: ...
     def list_devices(self) -> list[dict]: ...
     def update(self, device_id: str, changes: dict) -> dict: ...
     def scene(self, name: str) -> list[dict]: ...
@@ -88,6 +93,7 @@ class MockDevices:
                      for device in inventory if device["kind"] != "scene"]
         self.database = str(database)
         self.device_ids = dict.fromkeys(device["id"] for device in inventory)
+        self._automation_devices = automation_devices(inventory)
         with sqlite3.connect(self.database) as db:
             db.execute("CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, state TEXT NOT NULL)")
             db.execute("BEGIN IMMEDIATE")
@@ -102,6 +108,9 @@ class MockDevices:
 
     def snapshot(self):
         return {"provider": "mock", "health": "simulated", "scenes": list(SCENES), "devices": self.list_devices()}
+
+    def automation_catalog(self):
+        return {"devices": self._automation_devices, "scenes": list(SCENES)}
 
     def list_devices(self):
         with sqlite3.connect(self.database) as db:
@@ -207,6 +216,9 @@ class HomeAssistantAdapter:
                          if device["kind"] != "scene" and "entity_id" in device}
         self._scenes = {device["id"]: device["entity_id"] for device in inventory
                         if device["kind"] == "scene" and "entity_id" in device}
+
+    def automation_catalog(self):
+        return {"devices": automation_devices(self._devices.values()), "scenes": list(self._scenes)}
 
     def snapshot(self):
         data = {"provider": "home_assistant", "url": self.url, "scenes": list(self._scenes)}

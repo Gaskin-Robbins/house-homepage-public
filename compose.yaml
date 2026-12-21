@@ -12,6 +12,7 @@ services:
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       HA_URL: "${HA_URL:-}"
       HA_TOKEN: "${HA_TOKEN:-}"
+      API_TOKEN: "${API_TOKEN:-}"
       VANTAGE_URL: "${VANTAGE_URL:-}"
       VANTAGE_PUBLIC_URL: "${VANTAGE_PUBLIC_URL:-}"
       CONFIG_DIR: /house-config
