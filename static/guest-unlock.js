@@ -8,18 +8,41 @@ function takeInviteCode() {
   history.replaceState(history.state, '', url);
   return code;
 }
-function setupGuestUnlock() {
+function redeemGuestLink() {
   const code = takeInviteCode();
+  return code ? redeemGuestCode(code) : null;
+}
+function setupGuestUnlock() {
   const form = document.querySelector('#guest-unlock-form');
-  if (!form) return;
+  if (!form) return redeemGuestLink();
   const input = document.querySelector('#guest-code');
   form.addEventListener('submit', async event => {
     event.preventDefault();
     await submitGuestUnlock(form, input);
   });
-  if (code) {
-    input.value = code;
-    form.requestSubmit();
+  const submitLink = () => {
+    const code = takeInviteCode();
+    if (code) {
+      input.value = code;
+      form.requestSubmit();
+    }
+  };
+  window.addEventListener('hashchange', submitLink);
+  submitLink();
+  return null;
+}
+async function redeemGuestCode(code) {
+  try {
+    const response = await fetch('/api/guest/unlock', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({code}),
+    });
+    if (response.ok) return null;
+    const result = await response.json();
+    return {message:result.error, invalid:response.status === 401};
+  } catch {
+    return {message:'Could not unlock the guide. Check your connection and try again.'};
   }
 }
 async function submitGuestUnlock(form, input) {
@@ -29,26 +52,19 @@ async function submitGuestUnlock(form, input) {
   input.removeAttribute('aria-invalid');
   submit.disabled = true;
   try {
-    const response = await fetch(form.action, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({code: input.value}),
-    });
-    if (response.ok) {
+    const failure = await redeemGuestCode(input.value);
+    if (!failure) {
       form.reset();
       location.reload();
       return;
     }
-    const result = await response.json();
-    error.textContent = result.error;
-    if (response.status === 401) {
+    error.textContent = failure.message;
+    if (failure.invalid) {
       input.setAttribute('aria-invalid', 'true');
       input.select();
     }
-  } catch {
-    error.textContent = 'Could not unlock the guide. Check your connection and try again.';
   } finally {
     submit.disabled = false;
   }
 }
-setupGuestUnlock();
+const linkedGuestUnlock = setupGuestUnlock();

@@ -763,12 +763,14 @@ document.querySelector('#login-form').addEventListener('submit', async event => 
 });
 async function init() {
   try {
+    const linkError = await linkedGuestUnlock;
     Object.assign(state, await api('/session'));
     state.guide = await api('/guide');
     if (state.role === 'owner') { await loadOwner(); state.view=location.pathname === '/guest' ? 'guest' : 'owner'; restoreOwnerLocation(); }
     const guideTarget = guideSections.some(([id]) => location.hash === `#guest-${id}`) ? location.hash.slice(1) : '';
     if (guideTarget) state.view = 'guest';
     render();
+    if (linkError) toast(linkError.message, true);
     if (guideTarget) {
       history.replaceState({}, '', `/guest#${guideTarget}`);
       document.getElementById(guideTarget)?.focus();
@@ -791,4 +793,8 @@ async function init() {
     document.querySelector('.startup-error button').addEventListener('click',()=>location.reload());
   }
 }
+window.addEventListener('hashchange', async () => {
+  const linkError = await redeemGuestLink();
+  if (linkError) toast(linkError.message, true);
+});
 init();
