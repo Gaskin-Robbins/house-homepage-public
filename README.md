@@ -303,6 +303,19 @@ The optional **Healthchecks & Alerts** section in **Homelab** shows check states
 
 Put actual settings in your ignored local `.env` and re-create the Compose container, or export them before restarting a native install. Keep private URLs, topics, and credentials out of Git. The server sends credentials only to the configured upstream, uses short timeouts, and caches each result in memory for 30 seconds. Unavailable services are reported separately. Leave the URLs unset to keep the section hidden in Homelab.
 
+## Connect HortusFox
+
+The optional **Plant care** card on the owner dashboard shows up to 10 open HortusFox tasks, with their descriptions and due dates when available. **Connections** shows the integration’s status. Leave both URLs unset to hide it.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `HORTUSFOX_URL` | Server-reachable HTTP(S) base URL, e.g. `https://plants-backend.example.com`. Do not include the API path or query. |
+| `HORTUSFOX_API_KEY` | Optional HortusFox API key. Use a non-admin key and keep it in an ignored local `.env`. Without it, or if HortusFox is unavailable, the card still shows the link. |
+| `HORTUSFOX_PUBLIC_URL` | Browser-reachable link, e.g. `https://plants.example.com`. On the owner dashboard it defaults to `HORTUSFOX_URL`; the guest guide never uses the backend URL as a fallback. |
+| `HORTUSFOX_GUEST_ENABLED` | Defaults to `false`. Set to `true` to share the read-only **Plant-sitter care** section with everyone who can open the guest guide. |
+
+Flask reads `GET /api/tasks/fetch` and caches the result for 30 seconds. HortusFox requires the key in the server-to-server query string; avoid logging those query strings on the HortusFox server or proxy. The homepage never sends the key to browsers or offers controls to change or complete tasks. Review task titles and descriptions before enabling guest sharing; they are visible as care notes. The guest section uses the existing `/api/guide` response, so the guest proxy allowlist needs no changes. Do not expose the owner-only `/api/hortusfox/status` through the guest proxy. Restart the app or recreate the Compose container after changing settings.
+
 ## Connect Baby Buddy
 
 The optional **Baby Buddy** section on the owner dashboard shows the three most recent feedings, sleep entries, and diaper changes, plus up to 20 active timers. **Connections** shows its status. The summary and links are owner-only and are never included in the guest guide.
