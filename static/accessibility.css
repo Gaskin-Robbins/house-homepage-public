@@ -23,6 +23,7 @@ dialog label, .dialog-close, .loading {
 
 .room-tabs button.selected { color: var(--accent); }
 .owner-profile > .icon-button { color: var(--accent); }
+.owner-email { overflow-wrap: anywhere; }
 .step-button { color: var(--accent); border-color: var(--control-border); }
 .select-label select, dialog input { border-color: var(--control-border); }
 .switch { background: #737e69; }
