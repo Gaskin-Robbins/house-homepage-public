@@ -315,6 +315,30 @@ The optional **Baby Buddy** section on the owner dashboard shows the three most 
 
 Set these in the ignored local `.env` and re-create the Compose container, or export them before restarting a native install. Keep actual addresses, tokens, and child data out of Git. The server makes read-only requests to Baby Buddy with `Authorization: Token <key>` and caches the result in memory for 30 seconds. Without a key or when the service is unavailable, the dashboard and Connections still offer an **Open Baby Buddy** link. Leave both URLs unset to hide the integration.
 
+## Add owner service links
+
+The owner dashboard's **Homelab → Services** section links to apps the owner's browser can reach. Configure any of these optional variables:
+
+| Environment variable | Example |
+| --- | --- |
+| `NUTRITRACE_PUBLIC_URL` | `https://nutrition.example.com` |
+| `WGER_PUBLIC_URL` | `https://fitness.example.com` |
+| `CRONICLE_PUBLIC_URL` | `https://jobs.example.com` |
+
+To add other links, put an optional `owner_services` list alongside the existing fields in your private `house.json`:
+
+```json
+{
+  "owner_services": [
+    {"name": "Example service", "url": "https://service.example.com", "description": "An optional note."}
+  ]
+}
+```
+
+Custom links appear after the configured environment links, in list order. Each entry requires a non-empty name and an absolute HTTP(S) URL without credentials; invalid entries and URLs are skipped. With no valid links, the entire section is hidden. Links are never sent to the guest guide or `/api/guide`, even when an owner previews the guest view. The homepage does not contact these services; each service still needs its own access controls.
+
+Keep real URLs in your ignored local `.env` or private configuration directory, not in Git. Re-create the Compose container after changing environment variables; on a native install, export the variables before restarting. Refresh Homelab after editing an existing private `house.json`.
+
 ### Development and checks
 
 After the first startup installs dependencies:

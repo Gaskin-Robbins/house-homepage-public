@@ -35,7 +35,7 @@ from monitoring import register_monitoring_routes
 from shortcuts import authorize_shortcuts, create_shortcuts_blueprint, shortcuts_catalog
 from systems import init_systems_db, register_systems_routes
 from todos import calendar_text, parse_due_date, roll_due_date, valid_recurrence
-from vantage import register_vantage_routes
+from vantage import http_url, register_vantage_routes
 from weather import WeatherCache, validate_config as validate_weather_config
 
 ROOT = Path(__file__).parent
@@ -47,6 +47,11 @@ GUIDE_SOURCE_LIMIT = 256 * 1024
 GUIDE_REQUEST_LIMIT = GUIDE_SOURCE_LIMIT * 6 + 256
 GUIDE_READ_ONLY = "The house configuration is read-only. Export the guide to edit it on the host."
 GUEST_COOKIE = "house_guest"
+OWNER_SERVICE_LINKS = (
+    ("NUTRITRACE_PUBLIC_URL", "NutriTrace", "Track nutrition and meals."),
+    ("WGER_PUBLIC_URL", "wger", "Plan workouts and log training."),
+    ("CRONICLE_PUBLIC_URL", "Cronicle", "Manage scheduled jobs."),
+)
 
 
 def config_path(filename):
@@ -172,7 +177,8 @@ def parse_house_guide(source):
     arrival_fields = ("arrival", "parking", "checkout")
     check_object(house, "house", ("name", "tagline", "timezone", "welcome"),
                  ("demo_content", "pickup", "maintenance", "contacts"),
-                 optional=("wifi", "house_rules", "address", *arrival_fields, "appliance_tips", "guest_url", "weather"))
+                 optional=("wifi", "house_rules", "address", *arrival_fields, "appliance_tips", "guest_url", "weather",
+                           "owner_services"))
     if "weather" in house:
         weather = house["weather"]
         check_object(weather, "weather", (), optional=("latitude", "longitude", "location_name", "units"))
@@ -237,7 +243,7 @@ def present_house_guide(house, timezone):
     pickup = house["pickup"]
     weekday = pickup["weekday"]
     delta = (weekday - today.weekday()) % 7
-    guide = {key: value for key, value in house.items() if key != "weather"}
+    guide = {key: value for key, value in house.items() if key not in {"weather", "owner_services"}}
     guide["pickup"] = {**pickup, "date": (today + timedelta(days=delta)).isoformat(), "days_away": delta}
     return guide
 
@@ -279,6 +285,7 @@ def create_app(config=None):
         NTFY_TOPIC=os.environ.get("NTFY_TOPIC", ""),
         NTFY_TOKEN=os.environ.get("NTFY_TOKEN", ""),
         NTFY_PUBLIC_URL=os.environ.get("NTFY_PUBLIC_URL", ""),
+        **{setting: os.environ.get(setting, "") for setting, _, _ in OWNER_SERVICE_LINKS},
         DEMO_MODE=os.environ.get("DEMO_MODE", "true").lower() == "true",
         OWNER_PASSWORD=os.environ.get("OWNER_PASSWORD", ""),
         CF_ACCESS_TEAM_DOMAIN=os.environ.get("CF_ACCESS_TEAM_DOMAIN", ""),
@@ -595,6 +602,29 @@ def create_app(config=None):
 
     def read_guide():
         return present_house_guide(*read_guide_config())
+
+    @app.get("/api/owner/services")
+    @owner_only
+    def owner_services():
+        services = []
+        for setting, name, description in OWNER_SERVICE_LINKS:
+            url = http_url(app.config[setting])
+            if url:
+                services.append(dict(name=name, url=url, description=description))
+        try:
+            house, _ = read_guide_config()
+        except ValueError:
+            return jsonify(services=services)
+        custom = house.get("owner_services")
+        if isinstance(custom, list):
+            for item in custom:
+                if not isinstance(item, dict):
+                    continue
+                name, url, description = item.get("name"), item.get("url"), item.get("description", "")
+                if isinstance(name, str) and name.strip() and isinstance(url, str) and (url := http_url(url)):
+                    services.append(dict(name=name.strip(), url=url,
+                                         description=description.strip() if isinstance(description, str) else ""))
+        return jsonify(services=services)
 
     def weather_payload(house, *, wait=False):
         return weather_cache.get(house.get("weather", {}), house["timezone"], wait=wait)
