@@ -7,6 +7,7 @@ from devices import DeviceAdapter, DeviceBackendError
 
 def authorize_shortcuts(configured_token):
     scheme, _, supplied = request.headers.get("Authorization", "").partition(" ")
+    supplied = supplied.strip()
     if (not configured_token or scheme.lower() != "bearer" or not supplied
             or not hmac.compare_digest(supplied.encode(), configured_token.encode())):
         return jsonify(error="A valid bearer token is required."), 401, {"WWW-Authenticate": "Bearer"}

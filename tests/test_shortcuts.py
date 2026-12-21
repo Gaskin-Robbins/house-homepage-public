@@ -60,6 +60,11 @@ class ShortcutsTests(unittest.TestCase):
                     self.assertNotIn(TOKEN, reply.get_data(as_text=True))
         self.assertFalse(self.devices()["reading-lamp"]["on"])
 
+    def test_bearer_token_allows_extra_whitespace_but_not_an_empty_credential(self):
+        path = f"{PREFIX}/status"
+        self.assertEqual(self.client.get(path, headers={"Authorization": f"bEaReR  {TOKEN}  "}).status_code, 200)
+        self.assertEqual(self.client.get(path, headers={"Authorization": "Bearer   "}).status_code, 401)
+
     def test_unset_token_rejects_even_bearer_requests(self):
         with mock.patch.dict("os.environ") as env:
             env.pop("API_TOKEN", None)
