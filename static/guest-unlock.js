@@ -1,7 +1,28 @@
-const form = document.querySelector('#guest-unlock-form');
-form.addEventListener('submit', async event => {
-  event.preventDefault();
-  const input = document.querySelector('#passcode');
+function takeInviteCode() {
+  const url = new URL(location.href);
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  const code = fragment.get('invite') ?? url.searchParams.get('invite');
+  if (code === null) return null;
+  url.searchParams.delete('invite');
+  if (fragment.has('invite')) url.hash = '';
+  history.replaceState(history.state, '', url);
+  return code;
+}
+function setupGuestUnlock() {
+  const code = takeInviteCode();
+  const form = document.querySelector('#guest-unlock-form');
+  if (!form) return;
+  const input = document.querySelector('#guest-code');
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    await submitGuestUnlock(form, input);
+  });
+  if (code) {
+    input.value = code;
+    form.requestSubmit();
+  }
+}
+async function submitGuestUnlock(form, input) {
   const error = document.querySelector('#guest-unlock-error');
   const submit = form.querySelector('button');
   error.textContent = '';
@@ -11,7 +32,7 @@ form.addEventListener('submit', async event => {
     const response = await fetch(form.action, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({passcode: input.value}),
+      body: JSON.stringify({code: input.value}),
     });
     if (response.ok) {
       form.reset();
@@ -29,4 +50,5 @@ form.addEventListener('submit', async event => {
   } finally {
     submit.disabled = false;
   }
-});
+}
+setupGuestUnlock();

@@ -1,0 +1,18 @@
+.guest-invites{min-width:0;margin-bottom:16px;padding:22px 26px}
+.guest-invites h2{margin:4px 0 8px}
+.invite-controls{display:flex;flex-wrap:wrap;align-items:end;gap:10px}
+form.invite-controls{margin:16px 0}
+.invite-controls label{display:grid;gap:4px;font-weight:600}
+.invite-controls input,.invite-controls select{max-width:100%;padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text)}
+.invite-created{border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:14px}
+.invite-created h3,.invite-created p{margin:0 0 8px}
+.invite-created .shortcut-field>div{min-width:0}
+.invite-list{padding:0;margin:0;list-style:none}
+.invite-list li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px 0;border-top:1px solid var(--border)}
+.invite-list p{margin:4px 0 0}
+.invite-list strong{overflow-wrap:anywhere}
+.invite-list .invite-active{background:#dfe8d5;color:#304625}
+.invite-list .invite-expired{background:#f3e7c9;color:#634c18}
+.invite-list .invite-revoked{background:#f5e1db;color:#733d31}
+.invite-error{margin:0;color:#9c3525}
+@media(max-width:420px){.guest-invites{padding:16px}}
