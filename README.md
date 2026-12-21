@@ -99,7 +99,7 @@ Choose a unique password, then sign out or open a private browser window and sig
 
 Do this **after** trying the local demo. Docker Engine with Compose is the easiest reproducible deployment:
 
-1. Copy `.env.example` to `.env` and keep `DEMO_MODE=false`. Set a unique `OWNER_PASSWORD` (at least 12 characters, not the demo password) and generate `SESSION_SECRET` with `openssl rand -hex 32`. Keep this secret stable across restarts. If either value contains a dollar sign, single-quote the whole value (for example, `OWNER_PASSWORD='example-with-$dollar'`); Compose interpolates unquoted `$VAR` references. Compose loads `.env` automatically; keep it private and never commit it.
+1. Copy `.env.example` to `.env` and keep `DEMO_MODE=false`. Generate `SESSION_SECRET` with `openssl rand -hex 32` and keep it stable across restarts. Set a unique `OWNER_PASSWORD` (at least 12 characters, not the demo password) unless you want to use only Cloudflare Access as described below. If either value contains a dollar sign, single-quote the whole value (for example, `OWNER_PASSWORD='example-with-$dollar'`); Compose interpolates unquoted `$VAR` references. Compose loads `.env` automatically; keep it private and never commit it.
 2. Set `CONFIG_DIR` to your private folder as described above. Keep `BIND_IP=127.0.0.1` (and optionally change `PORT` in `.env`, default `8765`). Run `docker compose up --build -d` and test on the host at `http://127.0.0.1:8765`. Containers run as an unprivileged user, restart automatically, and keep state in the `house-data` volume. Edit the mounted `house.json` and refresh without rebuilding, including after atomic editor saves. The container user (UID 10001) needs the directory to be searchable and both JSON files to be readable (normally modes 755 and 644 from git).
 3. Before signing in from another device, use one of the HTTPS paths below. For either path, leave `BIND_IP=127.0.0.1`, set `COOKIE_SECURE=true` in `.env`, and apply it with `docker compose up -d`. Leave it false only for HTTP loopback testing. Some browsers treat `http://127.0.0.1` specially and accept Secure cookies there, so a working loopback sign-in does not mean LAN HTTP sign-in will work. Never send the owner password over plain LAN HTTP or expose the service directly to the public internet.
 
@@ -116,7 +116,23 @@ Point `house.home.arpa` at the host's LAN IP in local DNS (or in each client's h
 
 **Tailscale Serve:** On a host already joined to your tailnet, run `tailscale serve --bg http://127.0.0.1:8765` and open the private HTTPS URL it prints. You may need to enable HTTPS for your tailnet. Restrict access with Tailscale policies; don't use Tailscale Funnel. If you set `PORT=8080`, run `tailscale serve --bg http://127.0.0.1:8080` instead (or use `127.0.0.1:8080` in the Caddyfile above).
 
-For non-Docker deployment, set `DEMO_MODE=false`, `OWNER_PASSWORD`, `SESSION_SECRET`, and optionally `CONFIG_DIR`, `PORT` (default 8765), and `DATA_DIR`, then run `./start.sh` under your service manager. Keep the default loopback `HOST` and use the same HTTPS proxy/Serve approach above. The shell runner does **not** read `.env`; export those variables first. Network mode fails closed if credentials are missing. Device backend selection is independent of demo mode. Network access and homelab/Tailscale routing need verification on the actual host after the move.
+For non-Docker deployment, set `DEMO_MODE=false`, `SESSION_SECRET`, and `OWNER_PASSWORD` or the Cloudflare Access settings below; optionally also set `CONFIG_DIR`, `PORT` (default 8765), and `DATA_DIR`. Then run `./start.sh` under your service manager. Keep the default loopback `HOST` and use the same HTTPS proxy/Serve approach above. The shell runner does **not** read `.env`; export those variables first. Network mode fails closed if credentials are missing. Device backend selection is independent of demo mode. Network access and homelab/Tailscale routing need verification on the actual host after the move.
+
+### Optional Cloudflare Access owner sign-in
+
+1. In Cloudflare Zero Trust, create a self-hosted Access application for the owner hostname (for example, `https://house.example.com`) behind a Cloudflare Tunnel. Enable Google as a login method and restrict the Allow policy to the owners' Google email addresses. Protect the entire hostname, including the API and static assets; do not publish the origin directly.
+2. In the private `.env` (or native service environment), set all three values below. Replace the fictional team URL with your actual Access team origin (`https://<team>.cloudflareaccess.com`, not the owner hostname), use the application's Audience tag, and list only your owners' emails.
+
+   ```dotenv
+   CF_ACCESS_TEAM_DOMAIN=https://access.example.com
+   CF_ACCESS_AUD=your-access-application-audience-tag
+   CF_ACCESS_OWNER_EMAILS=owner@example.com,co-owner@example.com
+   COOKIE_SECURE=true
+   ```
+
+3. Recreate the service and open the Access-protected hostname. After Google sign-in, the app verifies the signed Access JWT on each owner request and shows the owner's email instead of prompting for a password. All three settings must be present; a blank allowlist authorizes nobody. Sign out clears the local browser session and opens Cloudflare Access logout on the same hostname.
+
+Keep `OWNER_PASSWORD` set for emergency access over Tailscale Serve or localhost, or leave it blank to disable password sign-in. The owner browser still needs CSRF protection for changes; Shortcuts still uses its own bearer token and should use a private route rather than the Access-protected hostname.
 
 ### Optional guest passcode and guest-only listener
 
@@ -131,7 +147,7 @@ For a separate guest-only LAN listener or Cloudflare Tunnel hostname, use HTTPS 
 | GET, HEAD | `/`, `/guest`, `/guest/card`, `/api/guide`, `/api/session`, `/healthz`, `/static/*` |
 | POST | `/api/guest/unlock`, `/api/guest/lock` |
 
-`GET /api/session` lets the guide initialize; it is not a login endpoint. Deny everything else (including `/owner`, `/api/login`, `/api/logout`, and all owner and Shortcuts APIs) with 403. Keep owner sign-in on the private Tailscale HTTPS hostname. Do not cache guest pages or API responses at the proxy or tunnel. Before sharing the URL, verify the passcode prompt, then confirm the guide works and owner routes are blocked on the guest hostname.
+`GET /api/session` lets the guide initialize; it is not a login endpoint. Deny everything else (including `/owner`, `/api/login`, `/api/logout`, and all owner and Shortcuts APIs) with 403. Keep owner sign-in on a separate private Tailscale HTTPS or Access-protected hostname. Do not cache guest pages or API responses at the proxy or tunnel. Before sharing the URL, verify the passcode prompt, then confirm the guide works and owner routes are blocked on the guest hostname.
 
 ### Backups and operations
 
@@ -192,7 +208,7 @@ active_config_dir=./config
 
 For a non-Docker deployment, stop the service before backing up the data directory, deployment environment secrets, and your custom configuration files.
 
-Changing the session secret invalidates all owner and guest sessions. Sessions expire after 12 hours. `/healthz` is available for local monitoring. Owner login attempts are globally limited to 10 per minute per process, so this small single-owner app should run as one process; a burst of incorrect owner passwords can temporarily delay sign-in. Owner passwords are hashed in process memory. Cookies are signed, HTTP-only, and SameSite Strict; owner browser writes require a session-bound CSRF token. Guest preview does not sign out the owner. Sign-out clears the current browser's cookie; it is not server-side revocation of a copied/stolen cookie. If a cookie is compromised, rotate `SESSION_SECRET` and restart the service.
+Changing the session secret invalidates password and guest sessions, which expire after 12 hours. It does not revoke Cloudflare Access JWTs; manage Access sessions and revoke credentials in Cloudflare. `/healthz` is available for local monitoring. Owner login attempts are globally limited to 10 per minute per process, so this small single-owner app should run as one process; a burst of incorrect owner passwords can temporarily delay sign-in. Owner passwords are hashed in process memory. Cookies are signed, HTTP-only, and SameSite Strict; owner browser writes require a session-bound CSRF token. Guest preview does not sign out the owner. Local sign-out clears the current browser's cookie; it is not server-side revocation of a copied/stolen cookie. If a local app cookie is compromised, rotate `SESSION_SECRET` and restart the service.
 
 ## Customize the mock devices
 
