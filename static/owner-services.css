@@ -1,0 +1,5 @@
+.owner-services { margin-bottom:16px; }
+.owner-services h2 { margin-bottom:12px; }
+.owner-services-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:16px; }
+.owner-service-card { display:flex; flex-direction:column; align-items:flex-start; gap:8px; min-width:0; padding:20px; overflow-wrap:anywhere; }
+.owner-service-card .text-button { margin-top:auto; padding-top:4px; font-size:13px; color:var(--accent); }
