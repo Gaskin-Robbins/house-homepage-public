@@ -121,6 +121,21 @@ class GuestInviteTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'GUEST_PUBLIC_URL'):
             create_app({**self.config, 'GUEST_PUBLIC_URL': '/guest'})
 
+    def test_invite_url_preserves_proxy_alias_and_query(self):
+        for configured_path, expected_path in (('/stay/welcome', '/stay/welcome'), ('', '/guest')):
+            with self.subTest(configured_path=configured_path):
+                public_url = f'https://guest.example.com{configured_path}?locale=en&view=arrival%20guide'
+                app = create_app({**self.config, 'GUEST_PUBLIC_URL': public_url})
+                client = app.test_client()
+                cookie_name = app.config['SESSION_COOKIE_NAME']
+                client.set_cookie(cookie_name, self.owner.get_cookie(cookie_name).value)
+                response = client.post(INVITES, json={'label': 'Proxy guests'}, headers=self.headers)
+                self.assertEqual(response.status_code, 201)
+                link = urlsplit(response.json['invite_url'])
+                self.assertEqual(link.path, expected_path)
+                self.assertEqual(link.query, 'locale=en&view=arrival%20guide')
+                self.assertEqual(parse_qs(link.fragment), {'invite': [response.json['code']]})
+
     def test_invite_mode_gates_without_legacy_code_but_owner_and_public_assets_work(self):
         self.assert_locked()
         for path in ('/', '/guest', '/guest/card', '/api/guide'):

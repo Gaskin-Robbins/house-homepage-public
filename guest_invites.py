@@ -107,8 +107,8 @@ def register_guest_invites_routes(app, database, owner_only, key, guest_url):
         if not inserted:
             return jsonify(error="That code already belongs to an invite."), 409
         base = urlsplit(guest_url())
-        path = base.path if base.path in {"/", "/guest"} else "/guest"
-        invite_url = urlunsplit((base.scheme, base.netloc, path, "", urlencode({"invite": code})))
+        invite_url = urlunsplit((base.scheme, base.netloc, base.path or "/guest", base.query,
+                                 urlencode({"invite": code})))
         return jsonify(**invite, code=code, invite_url=invite_url), 201
 
     @app.post("/api/guest/invites/<invite_id>/revoke")
