@@ -162,6 +162,22 @@ class ReminderTests(unittest.TestCase):
             self.assertEqual(sorted([first.result()["sent"], second.result()["sent"]]), [0, 1])
         self.open_url.assert_called_once()
 
+    def test_task_changes_can_commit_during_publish(self):
+        publishing = self.add_task("Replace HVAC filter", due_date="2031-07-17")
+        pending = self.add_task("Replace water filter", due_date="2031-07-18")
+        other = create_app(self.config).test_client()
+        headers = self.login(other)
+
+        def publish(*args, **kwargs):
+            self.assertEqual(other.patch(f"{MAINTENANCE}/{pending}", json={"done": True}, headers=headers).status_code, 200)
+            self.assertEqual(other.delete(f"{MAINTENANCE}/{publishing}", json={}, headers=headers).status_code, 200)
+            return self.open_url.return_value
+
+        self.open_url.side_effect = publish
+        self.assertEqual(self.post("check").json, {"ok": True, "checked": 1, "sent": 1, "failed": 0})
+        self.assertIsNone(self.status()["last_sent"])
+        self.open_url.assert_called_once()
+
     def test_failed_send_retries_without_blocking_other_tasks(self):
         self.add_task("Retry next check", due_date="2031-07-17")
         self.add_task("Send on time", due_date="2031-07-18")

@@ -15,6 +15,7 @@ from vantage import TIMEOUT, UPSTREAM_ERRORS, NoRedirects, http_url
 DEFAULT_INTERVAL = 60
 PUBLISH_ERROR = "Couldn't send an alert to ntfy. Check the server settings and topic permissions."
 DB_ERROR = "Couldn't check House to-dos. Try again later."
+CHECK_LOCK = threading.Lock()
 DUE_TASKS = """FROM tasks AS task
     LEFT JOIN todo_reminder_alerts AS alert ON alert.task_id = task.id AND alert.due_date = task.due_date
     WHERE task.done = 0 AND task.due_date <= ?"""
@@ -57,7 +58,6 @@ class ReminderChecker:
         self.config = config
         self.database = database
         self.house_today = house_today
-        self.lock = threading.Lock()
         self.result = {"last_checked": None, "last_error": None}
 
     def status(self, settings):
@@ -71,7 +71,7 @@ class ReminderChecker:
         }
 
     def check(self, settings):
-        with self.lock:
+        with CHECK_LOCK:
             checked = timestamp()
             try:
                 result = self.check_tasks(settings)
@@ -88,29 +88,28 @@ class ReminderChecker:
         with closing(sqlite3.connect(self.database)) as db:
             pending = db.execute(f"SELECT task.id, task.due_date {DUE_TASKS} AND alert.task_id IS NULL "
                                  "ORDER BY task.due_date, task.id", (today,)).fetchall()
-            for task_id, due_date in pending:
-                with db:
-                    # Recheck under SQLite's write lock so overlapping checks can't send the same cycle.
-                    db.execute("BEGIN IMMEDIATE")
-                    task = db.execute(f"SELECT task.title, task.detail {DUE_TASKS} AND alert.task_id IS NULL "
-                                      "AND task.id = ? AND task.due_date = ?", (today, task_id, due_date)).fetchone()
-                    if task is None:
-                        continue
-                    checked += 1
-                    title, detail = task
-                    overdue = due_date < today
-                    body = f"{title}\n{'Overdue since' if overdue else 'Due today'}: {due_date}"
-                    if detail:
-                        body += f"\n\n{detail}"
-                    try:
-                        sent_at = publish(settings, token, "House to-do overdue" if overdue else "House to-do due",
-                                          body, 4 if overdue else 3, "house,warning" if overdue else "house,calendar")
-                    except UPSTREAM_ERRORS:
-                        failed += 1
-                        continue
-                    db.execute("INSERT INTO todo_reminder_alerts (task_id, due_date, sent_at) VALUES (?, ?, ?)",
-                               (task_id, due_date, sent_at))
-                    sent += 1
+        for task_id, due_date in pending:
+            with closing(sqlite3.connect(self.database)) as db:
+                task = db.execute(f"SELECT task.title, task.detail {DUE_TASKS} AND alert.task_id IS NULL "
+                                  "AND task.id = ? AND task.due_date = ?", (today, task_id, due_date)).fetchone()
+            if task is None:
+                continue
+            checked += 1
+            title, detail = task
+            overdue = due_date < today
+            body = f"{title}\n{'Overdue since' if overdue else 'Due today'}: {due_date}"
+            if detail:
+                body += f"\n\n{detail}"
+            try:
+                sent_at = publish(settings, token, "House to-do overdue" if overdue else "House to-do due",
+                                  body, 4 if overdue else 3, "house,warning" if overdue else "house,calendar")
+            except UPSTREAM_ERRORS:
+                failed += 1
+                continue
+            with closing(sqlite3.connect(self.database)) as db, db:
+                db.execute("INSERT OR IGNORE INTO todo_reminder_alerts (task_id, due_date, sent_at) "
+                           "SELECT id, ?, ? FROM tasks WHERE id = ?", (due_date, sent_at, task_id))
+            sent += 1
         return {"checked": checked, "sent": sent, "failed": failed}
 
     def run(self):
