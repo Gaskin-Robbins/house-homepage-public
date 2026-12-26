@@ -4,6 +4,13 @@
 .task strong,.task small{overflow-wrap:anywhere;white-space:pre-wrap}
 .task-group{margin-top:18px}
 .task-group h3{font-size:14px;margin:0 0 4px}
+.task-reminders{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--border)}
+.task-reminders strong{font-size:14px}
+.task-reminders p{margin:3px 0 0;overflow-wrap:anywhere}
+.task-reminders [hidden]{display:none}
+.task-reminders [data-reminder-feedback]{flex-basis:100%;margin:0}
+.task-reminders [data-reminder-feedback]:empty{position:absolute}
+.task-reminders .reminder-error{color:var(--overdue,#a13f30)}
 .task-overdue h3,.task-overdue .task-due{color:var(--overdue,#a13f30)}
 .task-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;max-width:50%}
 .task-form{border-top:1px solid var(--border);padding:24px 0;display:grid;gap:10px;margin-top:20px}

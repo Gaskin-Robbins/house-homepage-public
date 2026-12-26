@@ -298,10 +298,24 @@ The optional **Healthchecks & Alerts** section in **Homelab** shows check states
 | `HEALTHCHECKS_PUBLIC_URL` | Browser-reachable link override, e.g. `https://checks.example.com`. A public URL alone, or a base URL without a key, shows a link without check data. |
 | `NTFY_URL` | Server-reachable base URL, e.g. `https://notify-backend.example.com`. |
 | `NTFY_TOPIC` | Topic to poll, e.g. `example-alerts`. Set both the URL and topic to show messages. |
-| `NTFY_TOKEN` | Optional bearer token with permission to read the topic. |
+| `NTFY_TOKEN` | Optional bearer token with permission to read the monitoring topic and publish to the reminder topic if using reminders. |
 | `NTFY_PUBLIC_URL` | Browser-reachable link override, e.g. `https://notify.example.com`. If omitted, the link uses `NTFY_URL`. |
 
 Put actual settings in your ignored local `.env` and re-create the Compose container, or export them before restarting a native install. Keep private URLs, topics, and credentials out of Git. The server sends credentials only to the configured upstream, uses short timeouts, and caches each result in memory for 30 seconds. Unavailable services are reported separately. Leave the URLs unset to keep the section hidden in Homelab.
+
+### Get push reminders for House to-dos
+
+Add a due date to a **House to-do** (for example, replacing your HVAC or water filter), then subscribe to the reminder topic in your ntfy app. Use a private, access-controlled topic: reminders include the to-do title, due date, and any notes. The owner-only **House to-dos** page shows reminder status and has a **Send test alert** button to verify delivery.
+
+Reminders reuse `NTFY_URL` and, if needed, `NTFY_TOKEN` with publish permission. With a valid URL and topic, automatic checks run at startup and then at the configured interval. They use the house's local date and alert only for open items due today or earlier. A successful alert is recorded in SQLite for that to-do and due date, so later checks don't repeat it. Failed sends are retried on the next check while the to-do is still due and open. Completing a repeating to-do advances its due date, which can trigger a new alert when that cycle comes due.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `NTFY_REMINDERS_TOPIC` | Optional separate topic, e.g. `example-house-reminders`. Falls back to `NTFY_TOPIC` when unset. Use 1–64 letters, digits, underscores, or hyphens. |
+| `NTFY_REMINDERS_ENABLED` | Defaults to `true`. Set to `false`, `0`, or `no` to stop automatic checks without disabling test alerts or manual checks. |
+| `NTFY_REMINDERS_INTERVAL_MINUTES` | Time between checks, default `60`; values are limited to 5–1440 minutes. |
+
+With no valid URL and topic, no reminder is sent. Set actual values in your ignored local `.env` for Compose, or export them for a native install, then restart or re-create the app.
 
 ## Connect HortusFox
 
