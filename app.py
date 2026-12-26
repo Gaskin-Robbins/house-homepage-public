@@ -33,6 +33,7 @@ from guest_invites import active_invite, code_hash, init_guest_invites_db, redee
 from hortusfox import register_hortusfox_routes
 from inventory import init_inventory_db, register_inventory_routes
 from monitoring import register_monitoring_routes
+from reminders import register_reminder_routes
 from shortcuts import authorize_shortcuts, create_shortcuts_blueprint, shortcuts_catalog
 from systems import init_systems_db, register_systems_routes
 from todos import calendar_text, parse_due_date, roll_due_date, valid_recurrence
@@ -290,6 +291,9 @@ def create_app(config=None):
         NTFY_TOPIC=os.environ.get("NTFY_TOPIC", ""),
         NTFY_TOKEN=os.environ.get("NTFY_TOKEN", ""),
         NTFY_PUBLIC_URL=os.environ.get("NTFY_PUBLIC_URL", ""),
+        NTFY_REMINDERS_TOPIC=os.environ.get("NTFY_REMINDERS_TOPIC", ""),
+        NTFY_REMINDERS_ENABLED=os.environ.get("NTFY_REMINDERS_ENABLED", "true"),
+        NTFY_REMINDERS_INTERVAL_MINUTES=os.environ.get("NTFY_REMINDERS_INTERVAL_MINUTES", "60"),
         **{setting: os.environ.get(setting, "") for setting, _, _ in OWNER_SERVICE_LINKS},
         DEMO_MODE=os.environ.get("DEMO_MODE", "true").lower() == "true",
         OWNER_PASSWORD=os.environ.get("OWNER_PASSWORD", ""),
@@ -393,6 +397,10 @@ def create_app(config=None):
     with sqlite3.connect(database) as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, done INTEGER NOT NULL)")
+        db.execute("""CREATE TABLE IF NOT EXISTS todo_reminder_alerts (
+            task_id TEXT NOT NULL, due_date TEXT NOT NULL, sent_at TEXT NOT NULL,
+            PRIMARY KEY (task_id, due_date)
+        )""")
         db.execute("""CREATE TABLE IF NOT EXISTS guide_revisions (
             id INTEGER PRIMARY KEY, saved_at TEXT NOT NULL, name TEXT NOT NULL,
             source TEXT NOT NULL, previous_source TEXT NOT NULL
@@ -958,6 +966,8 @@ def create_app(config=None):
     def delete_task(task_id):
         with sqlite3.connect(database) as db:
             changed = db.execute("DELETE FROM tasks WHERE id = ?", (task_id,)).rowcount
+            if changed:
+                db.execute("DELETE FROM todo_reminder_alerts WHERE task_id = ?", (task_id,))
         return (jsonify(ok=True), 200) if changed else (jsonify(error="Task not found."), 404)
 
     @app.get("/")
@@ -972,6 +982,7 @@ def create_app(config=None):
     def health():
         return jsonify(status="ok")
 
+    register_reminder_routes(app, database, owner_only, house_today)
     return app
 
 

@@ -46,6 +46,7 @@ function clearOwnerData() {
   state.systemCategory = ''; state.systemSearch = ''; state.guideEditor = null;
   state.vantage = null;
   state.monitoring = null;
+  state.reminders = null;
   state.hortusfox = null;
   state.babyBuddy = null;
   state.ownerServices = null;
@@ -426,6 +427,57 @@ function taskRow(task) {
   return `<div class="task-row">${repeat ? `<div class="task task-repeat">${info}</div>` : `<label class="task ${task.done ? 'done' : ''}"><input type="checkbox" data-task="${task.id}" ${task.done ? 'checked' : ''}>${info}</label>`}
       <div class="task-actions">${taskSystemBadge(task)}${repeat ? `<button class="text-button" data-complete-task="${task.id}" aria-label="Complete ${escape(task.title)}">Complete</button>` : ''}<button class="text-button" data-edit-task="${task.id}" aria-label="Edit ${escape(task.title)}">Edit</button><button class="text-button" data-delete-task="${task.id}" aria-label="Remove ${escape(task.title)}">Remove</button></div></div>`;
 }
+function renderReminders() {
+  const root = document.querySelector('#task-reminders');
+  const current = state.reminders;
+  if (!root || !current) return;
+  const status = current.status;
+  root.querySelector('[data-reminder-status]').textContent = current.loadError ? 'Reminder status unavailable.'
+    : !status ? 'Checking reminder settings…'
+    : !status.configured ? 'Push alerts are not configured.'
+    : status.enabled ? `Push alerts active · ${status.topic}` : `Automatic push alerts disabled · ${status.topic}`;
+  const button = root.querySelector('[data-action="test-reminder"]');
+  button.hidden = !status?.configured;
+  button.setAttribute('aria-disabled', String(Boolean(current.sending)));
+  button.textContent = current.sending ? 'Sending…' : 'Send test alert';
+  const feedback = root.querySelector('[data-reminder-feedback]');
+  feedback.textContent = current.feedback ?? '';
+  feedback.classList.toggle('reminder-error', Boolean(current.sendError));
+}
+function mountReminders() {
+  if (state.role !== 'owner' || state.view !== 'owner' || state.tab !== 'maintenance') {
+    state.reminders = null;
+    return;
+  }
+  if (!state.reminders) {
+    const current = {};
+    state.reminders = current;
+    api('/maintenance/reminders/status').then(status => {
+      current.status = status;
+    }).catch(() => {
+      current.loadError = true;
+    }).finally(() => {
+      if (state.reminders === current) renderReminders();
+    });
+  }
+  renderReminders();
+}
+async function sendTestReminder() {
+  const current = state.reminders;
+  if (!current?.status?.configured || current.sending) return;
+  Object.assign(current, {sending:true, feedback:'', sendError:false});
+  renderReminders();
+  try {
+    const {topic} = await api('/maintenance/reminders/test', 'POST', {});
+    current.feedback = `Test alert sent to ${topic}.`;
+  } catch (error) {
+    current.feedback = error.message;
+    current.sendError = true;
+  } finally {
+    current.sending = false;
+    if (state.reminders === current) renderReminders();
+  }
+}
 function maintenancePage() {
   const tasks = state.taskItems;
   const groups = ['Overdue', 'Due soon', 'Later', 'No due date', 'Done'].map(name => {
@@ -436,6 +488,11 @@ function maintenancePage() {
   return `<div class="page-intro"><span class="eyebrow">A LITTLE CARE, REGULARLY</span><h2>Look after the place.</h2><p>A simple owner-only checklist for the next small jobs.</p></div>
     <div class="maintenance-layout"><section class="card task-card">
     <div class="section-heading"><h2>House to-dos</h2><span class="tiny-badge">${tasks.filter(task => task.done).length} of ${tasks.length} done</span></div>
+    <div id="task-reminders" class="task-reminders">
+      <div><strong>ntfy reminders</strong><p class="small muted" role="status" data-reminder-status></p></div>
+      <button type="button" class="text-button" data-action="test-reminder" hidden>Send test alert</button>
+      <p class="small" role="status" data-reminder-feedback></p>
+    </div>
     ${groups}
     ${tasks.length ? '' : '<p class="muted">Nothing on your list. Add the next small job below.</p>'}
     <form id="task-form" class="task-form"><h3>${state.editingTask ? 'Edit to-do' : 'Add a house to-do'}</h3>
@@ -623,6 +680,7 @@ function render(focusTarget) {
   document.title = `${title} · ${state.guide.name}`;
   const ownerBadge = state.auth_method === 'cloudflare_access' ? `<span class="owner-email">${escape(state.owner_email)}</span>` : 'Owner view';
   document.querySelector('#app').innerHTML = `<aside class="sidebar"><a href="/" class="brand" aria-label="Our house home"><span class="brand-icon">${icon('home')}</span><span>${escape(state.guide.name)}<small>A LITTLE PLACE FOR EVERYTHING</small></span></a><div class="workspace-label">${guest ? 'MAKE YOURSELF AT HOME' : 'YOUR SPACE'}</div><nav aria-label="Main navigation">${nav.map(([tab,name,label]) => `<button data-nav="${tab}" class="nav-item ${state.tab === tab ? 'active' : ''}" ${state.tab === tab ? 'aria-current="page"' : ''}>${icon(name)}${label}${state.tab === tab ? '<span class="nav-dot"></span>' : ''}</button>`).join('')}</nav><div class="sidebar-bottom"><div class="sidebar-note">${icon('leaf')}<p>${escape(state.guide.tagline)}</p></div>${guest ? `<button class="owner-profile" aria-label="Owner space — ${state.role === 'owner' ? 'Back to your dashboard' : 'Sign in'}" data-action="${state.role === 'owner' ? 'owner' : 'login'}"><span class="profile-avatar">${icon('lock')}</span><span><strong>Owner space</strong><small>${state.role === 'owner' ? 'Back to your dashboard' : 'A little more behind the door'}</small></span>${icon('arrow')}</button>` : `<div class="owner-profile"><span class="profile-avatar">H</span><span><strong>Homeowner</strong><small>House owner</small></span><button class="icon-button" data-action="logout" aria-label="Sign out">↪</button></div>`}</div></aside><main><header class="topbar"><div class="breadcrumb">${icon('home')}<span>${escape(state.guide.name)}</span><span class="slash">/</span><strong>${guest ? 'Guest guide' : 'Owner space'}</strong></div><div class="topbar-right"><span class="access-badge">${icon(guest ? 'book' : 'lock')}${guest ? 'Guest view' : ownerBadge}</span>${!guest ? '<button class="view-button" data-action="guest">Guest view ↗</button>' : state.role === 'owner' ? '<button class="view-button" data-action="owner">Back to owner ↗</button>' : ''}</div></header><div class="page-content"><div class="page-heading"><div><p class="eyebrow">${guest ? 'THE DOOR IS OPEN' : 'IT\'S GOOD TO BE HOME'}</p><h1>${title}<span class="title-dot">.</span></h1></div><span class="date-label">${new Date().toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'})}</span></div>${!guest && state.deviceBackend.provider === 'mock' ? `<div class="demo-banner">${icon('info')} <span><strong>Room to imagine.</strong> You're trying mock devices. Nothing here controls the real house.</span><span class="demo-pill">DEMO HOME</span></div>` : ''}${guest ? guidePage(true) : state.tab === 'overview' ? overview() : state.tab === 'maintenance' ? maintenancePage() : state.tab === 'systems' ? systemsPage() : state.tab === 'inventory' ? '<div id="inventory-root"></div>' : state.tab === 'homelab' ? '<div id="vantage-root"></div>' : state.tab === 'guide' ? guidePage(false) : integrationsPage()}<footer><span>${icon('home')} A little home for everything about the house.</span><span>Made for everyday living.</span></footer></div></main>`;
+  mountReminders();
   if (!guest && state.tab === 'inventory') mountInventory(document.querySelector('#inventory-root'));
   mountPlantCare(document.querySelector('#plant-care-root'));
   const invitesRoot = document.querySelector('#guest-invites-root');
@@ -710,6 +768,7 @@ document.addEventListener('click', async event => {
     loadGuideEditor();
     render('#main-heading');
   }
+  if (button.dataset.action === 'test-reminder') await sendTestReminder();
   if (button.dataset.editTask) {
     const task = state.taskItems.find(item => item.id === button.dataset.editTask);
     state.editingTask = task.id;
