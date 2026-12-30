@@ -351,6 +351,7 @@ The owner dashboard's **Homelab → Services** section links to apps the owner's
 | `NUTRITRACE_PUBLIC_URL` | `https://nutrition.example.com` |
 | `WGER_PUBLIC_URL` | `https://fitness.example.com` |
 | `CRONICLE_PUBLIC_URL` | `https://jobs.example.com` |
+| `MEALIE_PUBLIC_URL` | `https://meals.example.com` |
 
 To add other links, put an optional `owner_services` list alongside the existing fields in your private `house.json`:
 

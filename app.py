@@ -53,6 +53,7 @@ OWNER_SERVICE_LINKS = (
     ("NUTRITRACE_PUBLIC_URL", "NutriTrace", "Track nutrition and meals."),
     ("WGER_PUBLIC_URL", "wger", "Plan workouts and log training."),
     ("CRONICLE_PUBLIC_URL", "Cronicle", "Manage scheduled jobs."),
+    ("MEALIE_PUBLIC_URL", "Mealie", "Recipes, meal planning, and grocery lists."),
 )
 
 
