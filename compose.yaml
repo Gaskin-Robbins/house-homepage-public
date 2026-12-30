@@ -45,6 +45,7 @@ services:
       NUTRITRACE_PUBLIC_URL: "${NUTRITRACE_PUBLIC_URL:-}"
       WGER_PUBLIC_URL: "${WGER_PUBLIC_URL:-}"
       CRONICLE_PUBLIC_URL: "${CRONICLE_PUBLIC_URL:-}"
+      MEALIE_PUBLIC_URL: "${MEALIE_PUBLIC_URL:-}"
       CONFIG_DIR: /house-config
       CHECKOUT_CONFIG_DIR: /checkout-config
     volumes:

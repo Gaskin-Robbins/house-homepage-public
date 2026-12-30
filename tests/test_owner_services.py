@@ -36,6 +36,7 @@ class OwnerServiceTests(unittest.TestCase):
         owner, guest = self.make_clients(NUTRITRACE_PUBLIC_URL=" https://nutrition.example.com ",
                                         WGER_PUBLIC_URL="https://fitness.example.com/workouts",
                                         CRONICLE_PUBLIC_URL="https://jobs.example.com",
+                                        MEALIE_PUBLIC_URL="https://meals.example.com",
                                         GUEST_PASSCODE="example guest code")
         self.assertEqual(guest.get("/api/owner/services").status_code, 401)
         self.assertEqual(guest.post("/api/guest/unlock", json={"passcode": "example guest code"}).status_code, 200)
@@ -49,9 +50,11 @@ class OwnerServiceTests(unittest.TestCase):
             ("NutriTrace", "https://nutrition.example.com"),
             ("wger", "https://fitness.example.com/workouts"),
             ("Cronicle", "https://jobs.example.com"),
+            ("Mealie", "https://meals.example.com"),
             (custom["name"], custom["url"]),
         ])
         self.assertEqual(services[-1], custom)
+        self.assertEqual(services[-2]["description"], "Recipes, meal planning, and grocery lists.")
         for client in (guest, owner):
             for path in ("/api/guide", "/", "/guest", "/guest/card"):
                 with self.subTest(path=path, client=client), client.get(path) as guide:
@@ -65,6 +68,11 @@ class OwnerServiceTests(unittest.TestCase):
         owner, guest = self.make_clients()
         self.assertEqual(owner.get("/api/owner/services").json, {"services": []})
         self.assertEqual(guest.get("/api/owner/services").status_code, 401)
+
+    def test_unconfigured_mealie_does_not_hide_other_cards(self):
+        owner, _ = self.make_clients(WGER_PUBLIC_URL="https://fitness.example.com")
+        services = owner.get("/api/owner/services").json["services"]
+        self.assertEqual([service["name"] for service in services], ["wger"])
 
     def test_invalid_links_are_skipped_without_breaking_valid_links_or_guide(self):
         owner, guest = self.make_clients(NUTRITRACE_PUBLIC_URL="javascript:alert(1)",
