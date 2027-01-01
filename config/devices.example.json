@@ -5,6 +5,7 @@
   {"id": "porch-light", "name": "Porch light", "room": "Outside", "kind": "light"},
   {"id": "bedroom-lamp", "name": "Bedside lamp", "room": "Bedroom", "kind": "light"},
   {"id": "office-fan", "name": "Ceiling fan", "room": "Office", "kind": "fan", "entity_id": "fan.example_ceiling_fan"},
+  {"id": "example-plug", "name": "Example smart plug", "room": "Office", "kind": "plug", "entity_id": "switch.example_smart_plug"},
   {"id": "morning", "name": "Good morning", "room": "Whole house", "kind": "scene", "entity_id": "scene.example_morning"},
   {"id": "evening", "name": "Cozy evening", "room": "Whole house", "kind": "scene", "entity_id": "scene.example_evening"},
   {"id": "away", "name": "Heading out", "room": "Whole house", "kind": "scene", "entity_id": "scene.example_away"}

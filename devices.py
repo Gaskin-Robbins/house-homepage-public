@@ -24,9 +24,10 @@ DEVICE_DEFAULTS = {
     "light": {"on": False, "brightness": 100},
     "climate": {"on": True, "temperature": 72, "target": 72, "mode": "auto"},
     "fan": {"on": False, "speed": "low"},
+    "plug": {"on": False},
 }
 SCENES = ("morning", "evening", "away")
-ENTITY_DOMAINS = {"light": {"light"}, "climate": {"climate"}, "fan": {"fan", "switch"}, "scene": {"scene"}}
+ENTITY_DOMAINS = {"light": {"light"}, "climate": {"climate"}, "fan": {"fan", "switch"}, "plug": {"switch"}, "scene": {"scene"}}
 FAN_PERCENTAGES = {"low": 33, "medium": 66, "high": 100}
 HVAC_MODES = ("off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only")
 
@@ -56,7 +57,7 @@ def load_device_inventory(path, *, demo_defaults=False):
                 raise ValueError(f"Device {index}.{field} must be non-empty text.")
         kind = device["kind"]
         if not isinstance(kind, str) or kind not in ENTITY_DOMAINS:
-            raise ValueError(f"Device {index}.kind must be light, climate, fan, or scene.")
+            raise ValueError(f"Device {index}.kind must be light, climate, fan, plug, or scene.")
         if kind == "scene" and device_id not in SCENES:
             raise ValueError(f"Device {index}.id must be morning, evening, or away for a scene.")
         if "entity_id" in device:
@@ -259,7 +260,8 @@ class HomeAssistantAdapter:
         kind = device["kind"]
         result = {key: device[key] for key in ("id", "name", "room", "kind")}
         state = record.get("state")
-        if not isinstance(state, str) or state in ("unknown", "unavailable"):
+        if (not isinstance(state, str) or state in ("unknown", "unavailable")
+                or (kind == "plug" and state not in ("on", "off"))):
             return {**result, "on": False, "available": False}
         attrs = record.get("attributes")
         attrs = attrs if isinstance(attrs, dict) else {}
@@ -316,7 +318,7 @@ class HomeAssistantAdapter:
         current = self._present(device, state, unit)
         if not current["available"]:
             raise DeviceBackendError("This device is unavailable in Home Assistant.")
-        settings = {"light": {"brightness"}, "climate": {"target", "mode"}, "fan": {"speed"}}
+        settings = {"light": {"brightness"}, "climate": {"target", "mode"}, "fan": {"speed"}, "plug": set()}
         if not changes or set(changes) - ({"on"} | settings[kind]):
             raise ValueError("Unsupported device setting.")
         on = changes.get("on")
@@ -343,6 +345,9 @@ class HomeAssistantAdapter:
             else:
                 self._service(entity, "turn_on")
             return {**current, "on": on is not False}
+        elif kind == "plug":
+            self._service(entity, "turn_on" if on else "turn_off")
+            return {**current, "on": on}
         else:
             target, mode = number(changes.get("target")), changes.get("mode")
             low, high = current["target_min"], current["target_max"]

@@ -21,6 +21,7 @@ class ShortcutsTests(unittest.TestCase):
         device_path.write_text(json.dumps([
             {"id": "reading-lamp", "name": "Reading lamp", "room": "Living room", "kind": "light"},
             {"id": "floor-lamp", "name": "Floor lamp", "room": "Living room", "kind": "light"},
+            {"id": "example-plug", "name": "Example smart plug", "room": "Living room", "kind": "plug"},
             {"id": "thermostat", "name": "Thermostat", "room": "Living room", "kind": "climate"},
             {"id": "hall-lamp", "name": "Hall lamp", "room": "Hall", "kind": "light"},
             {"id": "desk-fan", "name": "Desk fan", "room": "Study", "kind": "fan"},
@@ -117,6 +118,33 @@ class ShortcutsTests(unittest.TestCase):
                     self.assertEqual(devices[device_id]["brightness"], 35)
                 self.assertFalse(devices["hall-lamp"]["on"])
                 self.assertTrue(devices["thermostat"]["on"])
+                self.assertFalse(devices["example-plug"]["on"])
+
+    def test_mock_plug_power_actions_and_persistence(self):
+        device_id = "example-plug"
+        path = f"{PREFIX}/devices/{device_id}"
+        plug = self.devices()[device_id]
+        self.assertEqual(plug, {"id": device_id, "name": "Example smart plug", "room": "Living room",
+                                "kind": "plug", "on": False})
+        catalog = self.client.get(f"{PREFIX}/status", headers=AUTH).json
+        self.assertIn({key: plug[key] for key in ("id", "name", "room", "kind")}, catalog["devices"])
+        for action, on in (("toggle", True), ("toggle", False), ("off", False), ("on", True)):
+            with self.subTest(action=action):
+                reply = self.client.post(path, json={"action": action}, headers=AUTH)
+                self.assertEqual(reply.status_code, 200)
+                self.assertIs(self.devices()[device_id]["on"], on)
+        for settings in ({"brightness": 0}, {"target": 72}, {"speed": "high"}):
+            with self.subTest(settings=settings):
+                reply = self.client.post(path, json={"action": "off", **settings}, headers=AUTH)
+                self.assertEqual(reply.status_code, 400)
+        csrf = self.login()
+        for changes in ({}, {"on": 0}, {"brightness": 50}, {"speed": "low"}):
+            with self.subTest(changes=changes):
+                reply = self.client.patch(f"/api/devices/{device_id}", json=changes, headers=csrf)
+                self.assertEqual(reply.status_code, 400)
+        self.assertTrue(self.devices()[device_id]["on"])
+        self.app = create_app(self.config)
+        self.assertTrue(self.devices()[device_id]["on"])
 
     def test_single_device_power_brightness_and_climate_target(self):
         path = f"{PREFIX}/devices/reading-lamp"

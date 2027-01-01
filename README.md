@@ -245,7 +245,10 @@ Unlike the guest guide, the device list is read at startup. Save the file, stop 
 | `light` | `light.*` | On/off and brightness if supported |
 | `climate` | `climate.*` | Supported HVAC modes and a single target where supported, in Home Assistant’s temperature unit |
 | `fan` | `fan.*` or `switch.*` | On/off, plus speed for variable-speed fans |
+| `plug` | `switch.*` | On/off only; also supports the per-device toggle in iOS Shortcuts |
 | `scene` | `scene.*` | Assign the ID `morning`, `evening`, or `away` to map the corresponding Quick Scene button; its behavior comes from Home Assistant |
+
+For example, map `switch.example_smart_plug` as kind `plug`. With no Home Assistant connection configured, plug entries in your private devices file are simulated locally.
 
 In **Owner space → Connections**, check the active backend, recheck its connection, or open Home Assistant. An unavailable Home Assistant pauses live controls without falling back to mock data. If only a mapped device is missing or unavailable, its card has no controls. Guest sessions cannot read backend details or control devices. To go back to independent mock devices, remove either HA environment variable and restart.
 
