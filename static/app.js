@@ -132,6 +132,8 @@ function deviceCard(device) {
   } else if (device.kind === 'light') {
     control = device.dimmable === false ? `<div class="device-reading"><strong class="word-reading">${active ? 'On' : 'Off'}</strong></div>`
       : `<div class="device-reading light-level"><strong>${device.brightness == null ? '—' : `${device.brightness}<span>%</span>`}</strong><span>${active ? 'Brightness' : 'Off · set brightness to turn on'}</span></div><label class="range-label"><span class="sr-only">${escape(device.name)} brightness</span>${icon('sun')}<input type="range" min="0" max="100" value="${device.brightness ?? 0}" data-device="${device.id}" data-setting="brightness" aria-label="${escape(device.name)} brightness">${icon('sun')}</label>`;
+  } else if (device.kind === 'plug') {
+    control = `<div class="device-reading"><strong class="word-reading">${active ? 'On' : 'Off'}</strong><span>Smart plug</span></div>`;
   } else {
     control = `<div class="device-reading"><strong class="word-reading">${active ? 'On' : 'Off'}</strong><span>Keep things breezy</span></div>${device.has_speed === false ? '' : `<label class="select-label">Speed <select data-device="${device.id}" data-setting="speed" aria-label="${escape(device.name)} speed">${device.speed == null ? '<option selected disabled>Choose speed</option>' : ''}${['low','medium','high'].map(speed => `<option value="${speed}" ${speed === device.speed ? 'selected' : ''}>${speed[0].toUpperCase()+speed.slice(1)}</option>`).join('')}</select></label>`}`;
   }

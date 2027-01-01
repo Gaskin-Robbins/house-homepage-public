@@ -12,6 +12,8 @@ from devices import HomeAssistantAdapter
 
 URL = 'https://ha.example.org'
 TOKEN = 'test-placeholder'
+PLUG = {'id': 'example-plug', 'name': 'Example smart plug', 'room': 'Hall',
+        'kind': 'plug', 'entity_id': 'switch.example_smart_plug'}
 INVENTORY = [
     {'id': 'lamp', 'name': 'Lamp', 'room': 'Study', 'kind': 'light', 'entity_id': 'light.reading'},
     {'id': 'thermostat', 'name': 'Thermostat', 'room': 'Study', 'kind': 'climate', 'entity_id': 'climate.study'},
@@ -76,6 +78,69 @@ class HomeAssistantTests(unittest.TestCase):
         result = self.mutate('/api/login', {'password': 'welcome-home'})
         self.assertEqual(result.status_code, 200)
         self.csrf = result.json['csrf']
+
+    def configure_plug(self):
+        self.options['DEVICE_CONFIG'].write_text(json.dumps([PLUG]), encoding='utf-8')
+        self.app = create_app(self.options)
+        self.client = self.app.test_client()
+        self.csrf = self.client.get('/api/session').json['csrf']
+
+    def test_plug_snapshot_and_power_services(self):
+        self.configure_plug()
+        self.login()
+        entity = PLUG['entity_id']
+        path = f"/api/devices/{PLUG['id']}"
+        record = {'state': 'off', 'attributes': {'percentage': 66}}
+        with mock.patch.dict(STATES, {entity: record}):
+            snapshot = self.client.get('/api/devices').json
+            public_plug = {key: value for key, value in PLUG.items() if key != 'entity_id'}
+            self.assertEqual(snapshot['devices'], [{**public_plug, 'on': False, 'available': True}])
+            for on in (True, False):
+                response = self.mutate(path, {'on': on}, 'patch')
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json['device'], {**public_plug, 'on': on, 'available': True})
+                record['state'] = 'on' if on else 'off'
+                self.assertIs(self.client.get('/api/devices').json['devices'][0]['on'], on)
+            self.assertEqual(self.calls, [
+                ('services/switch/turn_on', {'entity_id': entity}),
+                ('services/switch/turn_off', {'entity_id': entity}),
+            ])
+            self.calls.clear()
+            for changes in ({}, {'on': 'on'}, {'speed': 'high'}, {'brightness': 50}, {'target': 72}):
+                with self.subTest(changes=changes):
+                    self.assertEqual(self.mutate(path, changes, 'patch').status_code, 400)
+            for state in ('unknown', 'unavailable', 'unexpected'):
+                with self.subTest(state=state):
+                    record['state'] = state
+                    self.assertFalse(self.client.get('/api/devices').json['devices'][0]['available'])
+                    self.assertEqual(self.mutate(path, {'on': True}, 'patch').status_code, 503)
+        self.assertFalse(self.client.get('/api/devices').json['devices'][0]['available'])
+        self.assertEqual(self.calls, [])
+
+    def test_plug_mapping_rejects_other_domains_and_invalid_switch_ids(self):
+        for entity in ('light.example_smart_plug', 'fan.example_smart_plug', 'switch.'):
+            with self.subTest(entity=entity):
+                self.options['DEVICE_CONFIG'].write_text(json.dumps([{**PLUG, 'entity_id': entity}]), encoding='utf-8')
+                with self.assertRaisesRegex(RuntimeError, r'Device 1\.entity_id'):
+                    create_app(self.options)
+        self.open.assert_not_called()
+
+    def test_guest_routes_and_guide_do_not_expose_plug_data(self):
+        self.configure_plug()
+        self.app.config['API_TOKEN'] = 'fictional-shortcuts-token'
+        for path in ('/guest', '/guest/card', '/api/guide', '/api/session'):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                for key in ('id', 'name', 'entity_id'):
+                    self.assertNotIn(PLUG[key], response.get_data(as_text=True))
+        self.assertEqual(self.client.get('/api/devices').status_code, 401)
+        self.assertEqual(self.mutate(f"/api/devices/{PLUG['id']}", {'on': True}, 'patch').status_code, 401)
+        self.assertEqual(self.client.get('/api/shortcuts/status').status_code, 401)
+        self.assertEqual(self.client.post(f"/api/shortcuts/devices/{PLUG['id']}", json={'action': 'toggle'}).status_code, 401)
+        self.login()
+        self.assertNotIn(PLUG['id'], self.client.get('/api/guide').get_data(as_text=True))
+        self.open.assert_not_called()
 
     def test_shortcuts_use_mapped_home_assistant_devices_and_scenes(self):
         self.app.config['API_TOKEN'] = 'fictional-shortcuts-token'
